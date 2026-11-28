@@ -1,78 +1,1062 @@
-<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kết nối AI · VănMạch</title><style>
-*{box-sizing:border-box}body{background:#faf8f3;color:#12394d;font:15px/1.7 system-ui,sans-serif;margin:0}main{max-width:900px;margin:auto;padding:48px 24px}h1,h2{font-family:Georgia,serif;line-height:1.25}h1{font-size:38px;margin:8px 0 16px}h2{font-size:23px}.brand{color:#247c78;font-size:12px;letter-spacing:2px}section{background:#fff;border:1px solid #e5eae5;border-radius:20px;padding:24px;margin:22px 0}label{display:block;margin:14px 0 5px;font-weight:600}input,select{width:100%;padding:13px;border:1px solid #c9d8d1;border-radius:12px;font:inherit;background:#fff}button,a.button{border:0;background:#247c78;color:white;padding:12px 18px;border-radius:12px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block;margin:8px 8px 0 0}button.secondary{background:#edf4ef;color:#247c78}button:disabled{opacity:.5;cursor:wait}.muted{color:#6b7d82;font-size:13px}.profile{padding:16px 0;border-bottom:1px solid #e5eae5}.pill{color:#247c78;background:#e7f2eb;border-radius:20px;padding:4px 9px;font-size:12px;margin-left:6px}.pill.provider{color:#12394d;background:#e7f1f8}#notice{white-space:pre-wrap;padding:14px;background:#e7f2eb;border-radius:12px}#notice:empty{display:none}nav a{color:#247c78}footer{font-size:12px;color:#6b7d82}code{background:#f4f6f3;padding:2px 4px}details{margin:15px 0}.hintbox{background:#f4f8f5;border:1px solid #d7e7dc;border-radius:14px;padding:14px;margin:14px 0;font-size:13.5px}</style>
-<main><div class="brand">VĂNMẠCH · QUẢN TRỊ TRÊN MÁY</div><h1>Kết nối AI của bạn.<br>Google Gemini hoặc OpenAI.</h1><p>Đổi nhà cung cấp hoặc hồ sơ AI đang dùng mà không cần sửa hay cài lại ứng dụng. Khóa được mã hóa AES-256-GCM trên máy chủ cục bộ.</p>
-<nav><a href="/">← Mở VănMạch</a></nav><p id="notice" role="status"></p>
-<section><h2>Hồ sơ AI</h2><div id="profiles">Đang tải…</div><p class="muted">Chuyển hồ sơ áp dụng ngay cho yêu cầu AI mới. Chỉ có một hồ sơ kích hoạt tại một thời điểm.</p></section>
-<section><h2 id="formTitle">Thêm hồ sơ</h2><form id="form" autocomplete="off"><input id="profileId" type="hidden">
-<label for="provider">Nhà cung cấp AI</label>
-<select id="provider">
-<option value="gemini">Google Gemini (AI Studio)</option>
-<option value="openai">OpenAI</option>
-</select>
-<div class="hintbox" id="geminiGuide">Lấy khóa Gemini API miễn phí: vào <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (aistudio.google.com/apikey)</a>, đăng nhập tài khoản Google của bạn và bấm <strong>Create API key</strong> (dạng <code>AIza…</code>). Model khuyên dùng: <code>gemini-3.5-flash-lite</code>.</div>
-<label for="name">Tên dễ nhận biết</label><input id="name" required maxlength="60" placeholder="Ví dụ: Gemini cá nhân hoặc VănMạch · Trường A">
-<label for="model">Model API</label><input id="model" required value="gemini-3.5-flash-lite" maxlength="100"><p class="muted" id="modelHint">Gợi ý Gemini: <code>gemini-3.5-flash-lite</code> (nhanh, miễn phí ổn định) hoặc <code>gemini-3-flash-preview</code>.</p>
-<label for="key" id="keyLabel">Khóa Google Gemini API</label><input id="key" type="password" autocomplete="new-password" spellcheck="false" placeholder="AIza…" maxlength="303"><p class="muted">Khóa được mã hóa khi lưu trên máy chủ. Không hiển thị lại, không đưa vào app hoặc gói bàn giao. Để trống khi sửa để giữ khóa hiện tại.</p>
-<button id="save" type="submit">Lưu hồ sơ</button><button type="button" class="secondary" id="cancel">Làm mới biểu mẫu</button></form></section>
-<section><h2>Hướng dẫn nhanh & Bàn giao</h2><ol><li>Gửi gói bàn giao sạch, không gửi thư mục <code>.data</code> hoặc tệp <code>.env</code>.</li><li>Chạy máy chủ rồi mở trang <code>/admin</code> này trên máy chủ cục bộ.</li><li>Chọn nhà cung cấp (<strong>Google Gemini</strong> hoặc <strong>OpenAI</strong>), dán khóa và lưu hồ sơ.</li><li>Bấm <strong>“Dùng hồ sơ này”</strong> rồi bấm <strong>“Kiểm tra kết nối”</strong>, sau đó thử hỏi Trợ giảng AI trong VănMạch.</li></ol><p class="muted">Kiểm tra kết nối đọc danh sách model trực tiếp từ Google Gemini hoặc OpenAI để xác minh khóa và tên model.</p></section>
-<section id="payos"><h2>Thanh toán payOS</h2><p id="payosStatus" role="status">Đang tải trạng thái…</p>
-<p>Nhập thông tin từ cùng kênh thanh toán VănMạch. Lưu cấu hình chưa bật thu tiền và chưa kiểm tra kết nối với payOS.</p>
-<form id="payosForm" autocomplete="off">
-<label for="payosClient">Client ID</label><input id="payosClient" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
-<label for="payosApi">API Key payOS</label><input id="payosApi" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
-<label for="payosChecksum">Checksum Key</label><input id="payosChecksum" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
-<p class="muted">Cả ba giá trị được mã hóa trên máy chủ và không hiển thị lại. Khi thay cấu hình, nhập lại đủ ba ô. Không dùng khóa AI ở đây.</p>
-<button type="submit">Lưu cấu hình payOS</button><button type="button" class="secondary" id="clearPayos">Xóa nội dung vừa nhập</button><p id="payosFeedback" role="status" aria-live="polite" style="font-weight:600;color:#247c78"></p></form></section>
-<footer>Trang quản trị chỉ dùng trên máy chủ cục bộ. Bản thử nghiệm chưa có tài khoản quản trị cho triển khai Internet. Không mở công khai cổng dịch vụ.</footer></main>
-<script>
-const csrf='__CSRF__';let list=[];let busy=false;
-const notice=document.getElementById('notice');
-const providerEl=document.getElementById('provider');
-const modelEl=document.getElementById('model');
-const keyEl=document.getElementById('key');
-const keyLabelEl=document.getElementById('keyLabel');
-const modelHintEl=document.getElementById('modelHint');
-const geminiGuideEl=document.getElementById('geminiGuide');
-function syncProviderUI(forceModel){
- const p=providerEl.value;
- if(p==='gemini'){
-  if(forceModel||!modelEl.value||modelEl.value.startsWith('gpt-'))modelEl.value='gemini-3.5-flash-lite';
-  keyLabelEl.textContent='Khóa Google Gemini API';
-  keyEl.placeholder='AIza…';
-  modelHintEl.innerHTML='Gợi ý Gemini: <code>gemini-3.5-flash-lite</code> (nhanh, hỗ trợ chữ/ảnh/PDF) hoặc <code>gemini-3-flash-preview</code>.';
-  geminiGuideEl.style.display='block';
- }else{
-  if(forceModel||!modelEl.value||modelEl.value.startsWith('gemini-'))modelEl.value='gpt-5-mini';
-  keyLabelEl.textContent='Khóa OpenAI API';
-  keyEl.placeholder='sk-…';
-  modelHintEl.textContent='Chọn model hỗ trợ Responses API và reasoning (ví dụ: gpt-5-mini). Quyền truy cập tùy tài khoản API.';
-  geminiGuideEl.style.display='none';
- }
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trung tâm Quản trị API &amp; Giám sát AI · VănMạch</title>
+<style>
+:root{
+  --bg:#f6f2ea;
+  --surface:#ffffff;
+  --surface-alt:#faf7f1;
+  --ink:#133547;
+  --muted:#607680;
+  --teal:#1f6e66;
+  --teal-soft:#e6f3ef;
+  --orange:#d86e3c;
+  --orange-soft:#fdf0e8;
+  --red:#b83227;
+  --red-soft:#fdecea;
+  --line:#e5dfd2;
+  --radius:18px;
 }
-providerEl.onchange=()=>syncProviderUI(true);
-function say(t){notice.textContent=t;}
-async function api(path,body){const r=await fetch('/api/admin/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Admin-Token':csrf},...(body?{body:JSON.stringify(body)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error);return j;}
-function button(label,action,secondary=false){const b=document.createElement('button');b.textContent=label;b.className=secondary?'secondary':'';b.onclick=()=>run(action);return b;}
-async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){say(e.message);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
-async function load(){const r=await api('profiles');list=r.profiles;const root=document.getElementById('profiles');root.replaceChildren();if(!list.length)root.textContent='Chưa có hồ sơ. Thêm khóa Gemini hoặc OpenAI bên dưới.';
-for(const p of list){const row=document.createElement('div');row.className='profile';const heading=document.createElement('strong');heading.textContent=p.name+' ';row.append(heading);const prov=document.createElement('span');prov.className='pill provider';prov.textContent=p.provider==='gemini'?'Gemini':'OpenAI';row.append(prov);if(p.active){const tag=document.createElement('span');tag.className='pill';tag.textContent='Đang dùng';row.append(tag);}const info=document.createElement('p');info.className='muted';info.textContent=p.model+' · Khóa '+p.hint;row.append(info);
-if(!p.active)row.append(button('Dùng hồ sơ này',async()=>{await api('activate',{id:p.id});say('Đã chuyển sang '+p.name+'.');await load();}));
-row.append(button('Kiểm tra kết nối',async()=>{const result=await api('check',{id:p.id});say(result.message);},true));
-row.append(button('Sửa',()=>{document.getElementById('profileId').value=p.id;providerEl.value=p.provider||'openai';syncProviderUI(false);document.getElementById('name').value=p.name;modelEl.value=p.model;keyEl.value='';document.getElementById('formTitle').textContent='Sửa hồ sơ';document.getElementById('form').scrollIntoView({behavior:'smooth'});},true));
-if(!p.active)row.append(button('Xóa hồ sơ',async()=>{if(!confirm('Xóa khóa đã lưu của '+p.name+' trên máy này?'))return;await api('remove',{id:p.id});say('Đã xóa hồ sơ.');await load();},true));root.append(row);}
-if(r.environmentActive){const info=document.createElement('p');info.textContent='Hiện đang dùng khóa từ cấu hình môi trường.';root.append(info);}}
-document.getElementById('form').onsubmit=e=>{e.preventDefault();run(async()=>{const payload={id:document.getElementById('profileId').value||undefined,provider:providerEl.value,name:document.getElementById('name').value,model:modelEl.value.trim(),apiKey:keyEl.value.trim()};await api('profiles',payload);keyEl.value='';say('Đã lưu hồ sơ. Chọn “Dùng hồ sơ này” để kích hoạt.');reset();await load();});};
-function reset(){document.getElementById('form').reset();document.getElementById('profileId').value='';providerEl.value='gemini';syncProviderUI(true);document.getElementById('formTitle').textContent='Thêm hồ sơ';}
-document.getElementById('cancel').onclick=reset;syncProviderUI(true);load().catch(e=>say(e.message));
-function showPayos(status){const message=status.configured?'Đã lưu cấu hình payOS · Chưa kiểm tra kết nối · Chưa bật thanh toán.':'Chưa có cấu hình payOS.';document.getElementById('payosStatus').textContent=message;document.getElementById('payosFeedback').textContent=message;}
-const payosForm=document.getElementById('payosForm');
-document.getElementById('clearPayos').onclick=()=>payosForm.reset();
-payosForm.onsubmit=e=>{e.preventDefault();run(async()=>{
- const payload={clientId:document.getElementById('payosClient').value.trim(),apiKey:document.getElementById('payosApi').value.trim(),checksumKey:document.getElementById('payosChecksum').value.trim()};
- document.getElementById('payosFeedback').textContent='Đang lưu…';
- try{const result=await api('payos',payload);showPayos(result);say('Đã lưu cấu hình payOS an toàn trên máy. Chưa bật thanh toán.');}
- catch(error){document.getElementById('payosFeedback').textContent='Chưa lưu được: '+error.message;}
- finally{payosForm.reset();for(const field of Object.keys(payload))payload[field]='';}
-});};
-api('payos').then(showPayos).catch(()=>{document.getElementById('payosStatus').textContent='Không tải được trạng thái payOS. Hãy tải lại trang.';});
-</script></html>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:radial-gradient(circle at top right,#e9f1ed 0%,var(--bg) 42%,#f4efe5 100%);
+  color:var(--ink);
+  font:14.5px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif;
+}
+header.topbar{
+  position:sticky;top:0;z-index:20;
+  background:rgba(255,255,255,.92);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.topbar-inner{
+  max-width:1280px;margin:0 auto;padding:14px 20px;
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+}
+.brand-wrap{display:flex;align-items:center;gap:12px}
+.logo-mark{
+  width:42px;height:42px;border-radius:13px;
+  background:linear-gradient(135deg,var(--teal),#2e8f84);
+  color:#fff;font-weight:800;font-size:17px;
+  display:grid;place-items:center;letter-spacing:.5px;
+  box-shadow:0 6px 16px rgba(31,110,102,.22);
+}
+.brand-kicker{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--teal);text-transform:uppercase}
+.brand-title{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:20px;font-weight:700;letter-spacing:-0.015em;margin:0;line-height:1.25}
+.top-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+main{max-width:1280px;margin:0 auto;padding:20px}
+.tabs{
+  display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;
+  background:rgba(255,255,255,.72);padding:8px;border-radius:16px;border:1px solid var(--line);
+}
+.tab-btn{
+  border:0;background:transparent;color:var(--muted);
+  padding:9px 14px;border-radius:11px;font:inherit;font-weight:600;cursor:pointer;
+  transition:all .16s ease;
+}
+.tab-btn:hover{background:var(--surface);color:var(--ink)}
+.tab-btn.active{background:var(--teal);color:#fff;box-shadow:0 4px 12px rgba(31,110,102,.2)}
+.panel{display:none}
+.panel.active{display:block}
+#notice,#errorBanner{
+  padding:12px 16px;border-radius:13px;margin-bottom:16px;font-weight:600;
+  white-space:pre-wrap;
+}
+#notice{background:var(--teal-soft);color:var(--teal);border:1px solid #c3e2d8}
+#errorBanner{background:var(--red-soft);color:var(--red);border:1px solid #f4c6c2}
+#notice:empty,#errorBanner:empty{display:none}
+.grid-kpi{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(172px,1fr));gap:14px;margin-bottom:18px;
+}
+.kpi{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 18px;box-shadow:0 4px 14px rgba(19,53,71,.04);
+}
+.kpi-label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+.kpi-val{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:25px;font-weight:700;letter-spacing:-0.015em;margin:4px 0 2px;line-height:1.2}
+.kpi-sub{font-size:12.5px;color:var(--muted)}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-bottom:18px}
+.card{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:20px;margin-bottom:18px;box-shadow:0 4px 16px rgba(19,53,71,.04);
+}
+.card h2{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:18.5px;font-weight:700;letter-spacing:-0.01em;margin:0 0 6px}
+.card-sub{color:var(--muted);font-size:13px;margin:0 0 14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.row-between{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;
+  background:var(--teal-soft);color:var(--teal);
+}
+.pill.orange{background:var(--orange-soft);color:var(--orange)}
+.pill.red{background:var(--red-soft);color:var(--red)}
+.pill.neutral{background:#edf1f3;color:var(--ink)}
+label{display:block;font-weight:600;margin:12px 0 5px;font-size:13.5px}
+input,select,textarea{
+  width:100%;padding:10px 12px;border:1px solid #c9d5d1;border-radius:11px;
+  font:inherit;background:#fff;color:var(--ink);
+}
+textarea{min-height:82px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(31,110,102,.25);border-color:var(--teal)}
+button,a.btn{
+  border:0;border-radius:11px;padding:9px 14px;font:inherit;font-weight:600;
+  cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;
+  background:var(--teal);color:#fff;transition:opacity .15s ease;
+}
+button.secondary,a.btn.secondary{background:#edf4f1;color:var(--teal)}
+button.warn{background:var(--orange);color:#fff}
+button.danger{background:var(--red-soft);color:var(--red)}
+button.small{padding:6px 10px;font-size:12.5px;border-radius:9px}
+button:disabled{opacity:.55;cursor:wait}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{
+  border:1px solid var(--line);background:var(--surface-alt);color:var(--ink);
+  padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;
+}
+.chip:hover{border-color:var(--teal);color:var(--teal)}
+.profile-item{
+  padding:14px 0;border-bottom:1px solid var(--line);
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+}
+.profile-item:last-child{border-bottom:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--surface-alt);font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+.bar-row{margin:10px 0}
+.bar-head{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+.bar-track{height:9px;background:#ece8de;border-radius:999px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--teal),#3ca397);border-radius:999px}
+.chart-cols{
+  display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;
+  height:165px;padding-top:16px;border-bottom:1px solid var(--line);
+}
+.chart-col{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.chart-bars{display:flex;gap:4px;align-items:flex-end;height:118px}
+.bar-v{width:14px;border-radius:5px 5px 0 0;min-height:3px;transition:height .2s ease}
+.bar-v.ai{background:var(--teal)}
+.bar-v.login{background:var(--orange)}
+.chart-lbl{font-size:11px;color:var(--muted)}
+.test-output{
+  margin-top:12px;padding:14px;border-radius:12px;background:var(--surface-alt);
+  border:1px solid var(--line);white-space:pre-wrap;font-size:13.5px;
+}
+.hintbox{
+  background:#f1f7f4;border:1px solid #d1e6dc;border-radius:12px;
+  padding:12px 14px;font-size:13px;margin:10px 0;
+}
+.muted{color:var(--muted);font-size:13px}
+code{background:#f0ece3;padding:2px 5px;border-radius:6px;font-size:12.5px}
+footer{max-width:1280px;margin:10px auto 34px;padding:0 20px;color:var(--muted);font-size:12.5px}
+.inline-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer;margin:0}
+.inline-check input{width:auto;margin:0}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-wrap">
+      <div class="logo-mark">VM</div>
+      <div>
+        <div class="brand-kicker" id="serverModeLabel">VĂN MẠCH · MÁY CHỦ QUẢN TRỊ</div>
+        <h1 class="brand-title">Điều chỉnh API, Người đăng nhập &amp; Giám sát AI</h1>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill neutral" id="headerAiBadge">Đang kiểm tra AI…</span>
+      <a class="btn secondary" id="openAppLink" href="/" target="_blank" rel="noopener">Mở App VănMạch ↗</a>
+      <button type="button" class="secondary" id="refreshAllBtn">Làm mới</button>
+      <label class="inline-check"><input type="checkbox" id="autoRefreshChk" checked> Tự cập nhật (10s)</label>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="notice" role="status"></div>
+  <div id="errorBanner" role="alert"></div>
+
+  <nav class="tabs" aria-label="Phân khu quản trị">
+    <button type="button" class="tab-btn active" data-tab="overview">1. Tổng quan</button>
+    <button type="button" class="tab-btn" data-tab="api">2. Điều chỉnh API &amp; AI</button>
+    <button type="button" class="tab-btn" data-tab="users">3. Người đăng nhập</button>
+    <button type="button" class="tab-btn" data-tab="ai-logs">4. Nhật ký sử dụng AI</button>
+    <button type="button" class="tab-btn" data-tab="rooms">5. Phòng học &amp; payOS</button>
+  </nav>
+
+  <!-- TAB 1: OVERVIEW -->
+  <section class="panel active" id="tab-overview">
+    <div class="grid-kpi" id="kpiGrid"></div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Hoạt động 7 ngày gần nhất</h2>
+            <p class="card-sub">So sánh lượt gọi AI (xanh ngọc) và lượt đăng nhập/đăng ký (cam).</p>
+          </div>
+          <div class="row">
+            <span class="pill">Lượt gọi AI</span>
+            <span class="pill orange">Đăng nhập</span>
+          </div>
+        </div>
+        <div class="chart-cols" id="dailyChart"></div>
+      </div>
+      <div class="card">
+        <h2>Phân bổ sử dụng AI theo tính năng</h2>
+        <p class="card-sub">Thống kê từ toàn bộ các điểm gọi AI trong ứng dụng và phòng học.</p>
+        <div id="featureBars"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Thống kê theo Model &amp; Nhà cung cấp</h2>
+      <p class="card-sub">Theo dõi model nào đang phục vụ nhiều yêu cầu nhất và tốc độ phản hồi trung bình.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nhà cung cấp</th><th>Model</th><th>Số lượt</th><th>Thành công</th><th>Độ trễ TB</th></tr></thead>
+          <tbody id="modelBreakdownBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: API & AI SETTINGS -->
+  <section class="panel" id="tab-api">
+    <div class="card">
+      <div class="row-between">
+        <div>
+          <h2>Trạng thái AI đang chạy trên máy chủ</h2>
+          <p class="card-sub" id="activeConfigSummary">Đang tải…</p>
+        </div>
+        <button type="button" class="secondary" id="useEnvBtn">Dùng khóa môi trường (.env)</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Điều chỉnh Runtime Tức thì</h2>
+        <p class="card-sub">Thay đổi có hiệu lực ngay lập tức trên app đang chạy, không cần khởi động lại máy chủ.</p>
+        <form id="runtimeSettingsForm">
+          <label for="setAiEnabled">Trạng thái dịch vụ AI toàn app</label>
+          <select id="setAiEnabled">
+            <option value="true">Bật AI (Hoạt động bình thường)</option>
+            <option value="false">Tạm dừng AI (Hiển thị thông báo bảo trì)</option>
+          </select>
+
+          <label for="setMaintenanceMsg">Thông báo khi tạm dừng AI (tùy chọn)</label>
+          <input id="setMaintenanceMsg" maxlength="300" placeholder="Ví dụ: Hệ thống AI đang bảo trì nâng cấp trong ít phút…">
+
+          <label for="setModelOverride">Ghi đè Model nhanh (áp dụng đè lên hồ sơ / .env)</label>
+          <input id="setModelOverride" maxlength="100" placeholder="Để trống = dùng đúng model của hồ sơ hoặc .env">
+          <div class="chips" id="overrideChips">
+            <button type="button" class="chip" data-model="">Mặc định theo hồ sơ</button>
+            <button type="button" class="chip" data-model="gemini-3.5-flash-lite">gemini-3.5-flash-lite</button>
+            <button type="button" class="chip" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+            <button type="button" class="chip" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
+            <button type="button" class="chip" data-model="gemini-3-flash-preview">gemini-3-flash-preview</button>
+            <button type="button" class="chip" data-model="gpt-5-mini">gpt-5-mini</button>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:0;gap:10px">
+            <div>
+              <label for="setGuestAi">Cho phép Khách dùng AI không cần đăng nhập</label>
+              <select id="setGuestAi">
+                <option value="default">Theo cấu hình khởi động máy chủ</option>
+                <option value="on">Luôn BẬT (Cho phép khách dùng AI)</option>
+                <option value="off">TẮT (Bắt buộc đăng nhập để dùng AI)</option>
+              </select>
+            </div>
+            <div>
+              <label for="setOpenFeatures">Mở toàn bộ tính năng thử nghiệm</label>
+              <select id="setOpenFeatures">
+                <option value="default">Theo cấu hình khởi động máy chủ</option>
+                <option value="on">Luôn MỞ toàn bộ tính năng</option>
+                <option value="off">Theo quyền gói tài khoản</option>
+              </select>
+            </div>
+          </div>
+
+          <label for="setRateLimit">Giới hạn tối đa lượt gọi AI / giờ (mỗi IP / tài khoản)</label>
+          <input id="setRateLimit" type="number" min="5" max="1000" value="40" required>
+
+          <label for="setCustomHint">Chỉ dẫn sư phạm bổ sung cho AI (tùy chọn)</label>
+          <textarea id="setCustomHint" maxlength="600" placeholder="Ví dụ: Luôn nhắc học sinh dẫn chứng nguyên văn và trình bày theo dàn ý 3 phần…"></textarea>
+
+          <div class="row" style="margin-top:14px">
+            <button type="submit">Lưu cấu hình Runtime</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Thử nghiệm Gọi AI Trực tiếp</h2>
+        <p class="card-sub">Kiểm tra cấu hình, khóa API và model hiệu lực ngay tại đây trước khi cho học sinh dùng.</p>
+        <form id="testAiForm">
+          <label for="testPrompt">Câu hỏi kiểm tra nhanh</label>
+          <textarea id="testPrompt" maxlength="1000">Nêu ngắn gọn 2 giá trị nghệ thuật tiêu biểu của bài thơ Tây Tiến (Quang Dũng).</textarea>
+          <label for="testModel">Model thử nghiệm (để trống = dùng model hiệu lực hiện tại)</label>
+          <input id="testModel" maxlength="100" placeholder="Ví dụ: gemini-2.5-flash">
+          <div class="row" style="margin-top:12px">
+            <button type="submit">Gửi thử tới AI</button>
+          </div>
+        </form>
+        <div class="test-output" id="testAiResult" style="display:none"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Hồ sơ Khóa API Đã Lưu</h2>
+        <p class="card-sub">Khóa được mã hóa AES-256-GCM tại máy chủ cục bộ; chỉ hiện 4 ký tự cuối để nhận diện.</p>
+        <div id="profiles">Đang tải…</div>
+      </div>
+
+      <div class="card">
+        <h2 id="formTitle">Thêm hoặc Cập nhật Hồ sơ Khóa API</h2>
+        <form id="form" autocomplete="off">
+          <input id="profileId" type="hidden">
+          <label for="provider">Nhà cung cấp AI</label>
+          <select id="provider">
+            <option value="gemini">Google Gemini (AI Studio)</option>
+            <option value="openai">OpenAI</option>
+          </select>
+          <div class="hintbox" id="geminiGuide">
+            Lấy khóa Gemini tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> (bắt đầu bằng <code>AIza…</code> hoặc <code>AQ.…</code>).
+          </div>
+          <label for="name">Tên hồ sơ gợi nhớ</label>
+          <input id="name" required maxlength="60" placeholder="Ví dụ: Gemini Lớp 12A · Dự phòng">
+          <label for="model">Model mặc định của hồ sơ</label>
+          <input id="model" required value="gemini-3.5-flash-lite" maxlength="100">
+          <p class="muted" id="modelHint"></p>
+          <label for="key" id="keyLabel">Khóa Google Gemini API</label>
+          <input id="key" type="password" autocomplete="new-password" spellcheck="false" placeholder="AIza…" maxlength="303">
+          <p class="muted">Để trống ô khóa khi đang bấm Sửa nếu muốn giữ nguyên khóa cũ.</p>
+          <div class="row" style="margin-top:12px">
+            <button id="save" type="submit">Lưu hồ sơ</button>
+            <button type="button" class="secondary" id="cancel">Làm mới biểu mẫu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: LOGGED IN USERS & AUTH EVENTS -->
+  <section class="panel" id="tab-users">
+    <div class="card">
+      <div class="row-between">
+        <div>
+          <h2>Tài khoản &amp; Người dùng Đang đăng nhập</h2>
+          <p class="card-sub">Theo dõi ai đang mở phiên đăng nhập, khối lớp, tiến độ học và mức sử dụng AI.</p>
+        </div>
+        <div class="row">
+          <input id="userSearchInput" style="width:240px" placeholder="Tìm tên, email, lớp, trường…">
+          <select id="userRoleFilter" style="width:140px">
+            <option value="">Tất cả vai trò</option>
+            <option value="Học sinh">Học sinh</option>
+            <option value="Giáo viên">Giáo viên</option>
+          </select>
+          <button type="button" id="userFilterBtn">Lọc</button>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:14px">
+        <table>
+          <thead>
+            <tr>
+              <th>Họ tên &amp; Email</th>
+              <th>Phương thức</th>
+              <th>Vai trò · Lớp · Trường</th>
+              <th>Tiến độ học</th>
+              <th>Phiên đăng nhập</th>
+              <th>Lần cuối &amp; AI</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="usersTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lịch sử Đăng ký &amp; Đăng nhập Gần đây</h2>
+      <p class="card-sub">Ghi nhận trực tiếp khi người dùng đăng ký, đăng nhập Email/OTP/Google hoặc đăng xuất.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Thời gian</th><th>Sự kiện</th><th>Họ tên</th><th>Email</th><th>Cổng đăng nhập</th></tr></thead>
+          <tbody id="loginEventsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: AI USAGE LOGS -->
+  <section class="panel" id="tab-ai-logs">
+    <div class="card">
+      <h2>Top Người dùng AI nhiều nhất</h2>
+      <p class="card-sub">Xếp hạng theo tổng lượt gọi AI qua trợ giảng, chấm bài, viết lách và phòng học.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Người dùng</th><th>Email</th><th>Tổng lượt AI</th><th>Thành công</th><th>Lần gọi gần nhất</th></tr></thead>
+          <tbody id="topUsersBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row-between">
+        <div>
+          <h2>Nhật ký Gọi AI Chi tiết</h2>
+          <p class="card-sub">Theo dõi từng lượt gọi AI: tính năng, tác phẩm, model, độ trễ và trạng thái lỗi (đã che bí mật).</p>
+        </div>
+        <div class="row">
+          <select id="logFeatureFilter" style="width:170px">
+            <option value="">Tất cả tính năng</option>
+            <option value="tutor">Trợ giảng AI</option>
+            <option value="inline_review">Chữa từng câu</option>
+            <option value="handwriting">Đọc viết tay</option>
+            <option value="quiz_draft">Tạo đề từ file</option>
+            <option value="exam_generate">Sinh đề Đọc hiểu</option>
+            <option value="exam_grade">Chấm Đọc hiểu</option>
+            <option value="essay_review">Gợi ý chấm tự luận</option>
+            <option value="admin_test">Kiểm thử Admin</option>
+          </select>
+          <select id="logStatusFilter" style="width:140px">
+            <option value="">Mọi trạng thái</option>
+            <option value="ok">Thành công</option>
+            <option value="error">Lỗi</option>
+          </select>
+          <input id="logSearchInput" style="width:190px" placeholder="Tìm người dùng / bài…">
+          <button type="button" id="logFilterBtn">Xem</button>
+          <button type="button" class="danger" id="clearLogsBtn">Xóa log</button>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:14px">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Người dùng</th>
+              <th>Tính năng</th>
+              <th>Tác phẩm / Nội dung</th>
+              <th>Model</th>
+              <th>Độ trễ &amp; Ký tự</th>
+              <th>Kết quả</th>
+            </tr>
+          </thead>
+          <tbody id="aiLogsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: CLASSROOMS & PAYOS -->
+  <section class="panel" id="tab-rooms">
+    <div class="card">
+      <h2>Phòng học Trực tuyến (24 giờ gần nhất)</h2>
+      <p class="card-sub">Theo dõi phòng học đang mở, sĩ số học sinh, số bài đã nộp và cảnh báo rời màn hình.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Mã phòng</th><th>Tiêu đề &amp; Tác phẩm</th><th>Giáo viên</th><th>Trạng thái</th><th>Sĩ số / Đã nộp</th><th>Cảnh báo</th><th>Tạo lúc</th></tr></thead>
+          <tbody id="roomsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="payos">
+      <h2>Cổng thanh toán payOS</h2>
+      <p id="payosStatus" role="status">Đang tải trạng thái…</p>
+      <p class="muted">Lưu cấu hình chưa bật thu tiền và chưa gửi kết nối ra ngoài payOS. Mọi khóa được mã hóa AES-256-GCM tại máy chủ.</p>
+      <form id="payosForm" autocomplete="off">
+        <label for="payosClient">Client ID</label>
+        <input id="payosClient" name="clientId" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
+        <label for="payosApi">API Key payOS</label>
+        <input id="payosApi" name="apiKey" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
+        <label for="payosChecksum">Checksum Key</label>
+        <input id="payosChecksum" name="checksumKey" type="password" required minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false">
+        <div class="row" style="margin-top:14px">
+          <button type="submit">Lưu cấu hình payOS</button>
+          <button type="button" class="secondary" id="clearPayos">Xóa nội dung vừa nhập</button>
+        </div>
+        <p id="payosFeedback" role="status" aria-live="polite" style="font-weight:600;color:var(--teal)"></p>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer>
+  VănMạch Admin Control Center · Kết nối trực tiếp cơ sở dữ liệu SQLite cục bộ. Không chia sẻ cổng quản trị hoặc khóa bí mật ra Internet công cộng.
+</footer>
+
+<script>
+const csrf='__CSRF__';
+const serverMode='__SERVER_MODE__';
+const appOrigin='__APP_ORIGIN__';
+
+const FEATURE_LABELS = {
+  tutor: 'Trợ giảng AI',
+  inline_review: 'Chữa từng câu',
+  handwriting: 'Đọc viết tay',
+  quiz_draft: 'Tạo đề từ file',
+  exam_generate: 'Sinh đề Đọc hiểu',
+  exam_grade: 'Chấm Đọc hiểu',
+  essay_review: 'Chấm tự luận lớp',
+  admin_test: 'Kiểm thử Admin',
+};
+
+const EVENT_LABELS = {
+  register: 'Đăng ký mới',
+  login: 'Đăng nhập',
+  'otp/verify': 'Xác thực OTP',
+  firebase: 'Firebase / Google',
+  'oauth/finish': 'Google / Apple OAuth',
+  logout: 'Đăng xuất',
+};
+
+let busy = false;
+let activeTab = 'overview';
+
+const noticeEl = document.getElementById('notice');
+const errorEl = document.getElementById('errorBanner');
+const providerEl = document.getElementById('provider');
+const modelEl = document.getElementById('model');
+const keyEl = document.getElementById('key');
+const keyLabelEl = document.getElementById('keyLabel');
+const modelHintEl = document.getElementById('modelHint');
+const geminiGuideEl = document.getElementById('geminiGuide');
+
+if (serverMode === 'standalone') {
+  document.getElementById('serverModeLabel').textContent = 'VĂN MẠCH · MÁY CHỦ QUẢN TRỊ ĐỘC LẬP';
+  document.getElementById('openAppLink').href = appOrigin;
+}
+
+function say(msg) {
+  errorEl.textContent = '';
+  noticeEl.textContent = msg || '';
+}
+
+function sayError(msg) {
+  noticeEl.textContent = '';
+  errorEl.textContent = msg || 'Có lỗi xảy ra.';
+}
+
+async function api(path, body) {
+  const r = await fetch('/api/admin/' + path, {
+    method: body !== undefined ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Token': csrf },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const j = await r.json();
+  if (!r.ok) throw Error(j.error || 'Yêu cầu thất bại.');
+  return j;
+}
+
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  try {
+    await fn();
+  } catch (e) {
+    sayError(e.message);
+  } finally {
+    busy = false;
+    document.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+  }
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  try {
+    return new Date(ms).toLocaleString('vi-VN', {
+      hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+}
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  if (props.className) node.className = props.className;
+  if (props.text !== undefined) node.textContent = props.text;
+  for (const child of children) {
+    if (child !== null && child !== undefined) node.append(child);
+  }
+  return node;
+}
+
+function btn(label, onClick, cls = 'secondary small') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.textContent = label;
+  b.onclick = () => run(onClick);
+  return b;
+}
+
+// Tabs
+document.querySelectorAll('.tab-btn').forEach((b) => {
+  b.addEventListener('click', () => {
+    activeTab = b.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + activeTab));
+    refreshCurrentTab();
+  });
+});
+
+function syncProviderUI(forceModel) {
+  const p = providerEl.value;
+  if (p === 'gemini') {
+    if (forceModel || !modelEl.value || modelEl.value.startsWith('gpt-')) modelEl.value = 'gemini-3.5-flash-lite';
+    keyLabelEl.textContent = 'Khóa Google Gemini API';
+    keyEl.placeholder = 'AIza… hoặc AQ.…';
+    modelHintEl.textContent = 'Gợi ý: gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-pro, gemini-3-flash-preview.';
+    geminiGuideEl.style.display = 'block';
+  } else {
+    if (forceModel || !modelEl.value || modelEl.value.startsWith('gemini-')) modelEl.value = 'gpt-5-mini';
+    keyLabelEl.textContent = 'Khóa OpenAI API';
+    keyEl.placeholder = 'sk-…';
+    modelHintEl.textContent = 'Ví dụ: gpt-5-mini, gpt-5 (hỗ trợ Responses API).';
+    geminiGuideEl.style.display = 'none';
+  }
+}
+providerEl.onchange = () => syncProviderUI(true);
+
+document.querySelectorAll('#overrideChips .chip').forEach((ch) => {
+  ch.addEventListener('click', () => {
+    document.getElementById('setModelOverride').value = ch.dataset.model || '';
+  });
+});
+
+function renderOverview(data) {
+  const { kpis, aiStatus, settings, dailySeries, byFeature, byModel, topUsers } = data;
+
+  const badge = document.getElementById('headerAiBadge');
+  badge.className = 'pill ' + (!settings.aiEnabled ? 'red' : (aiStatus.hasKey ? '' : 'orange'));
+  badge.textContent = !settings.aiEnabled
+    ? 'AI đang tạm dừng'
+    : (aiStatus.hasKey ? `${(aiStatus.provider || '').toUpperCase()} · ${aiStatus.effectiveModel}` : 'Chưa cấu hình khóa AI');
+
+  const kpiGrid = document.getElementById('kpiGrid');
+  kpiGrid.replaceChildren(
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Tài khoản đã đăng ký' }),
+      el('div', { className: 'kpi-val', text: String(kpis.totalUsers) }),
+      el('div', { className: 'kpi-sub', text: `+${kpis.registrations7d} tài khoản trong 7 ngày` })
+    ),
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Đang đăng nhập' }),
+      el('div', { className: 'kpi-val', text: `${kpis.loggedInUsersNow} người` }),
+      el('div', { className: 'kpi-sub', text: `${kpis.activeSessions} phiên · ${kpis.logins24h} đăng nhập 24h` })
+    ),
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Lượt gọi AI hôm nay / Tổng' }),
+      el('div', { className: 'kpi-val', text: `${kpis.aiCallsToday} / ${kpis.totalAiCalls}` }),
+      el('div', { className: 'kpi-sub', text: `Thành công ${kpis.aiSuccessRate}%` })
+    ),
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Độ trễ AI TB & Ước tính Token' }),
+      el('div', { className: 'kpi-val', text: `${kpis.avgLatencyMs} ms` }),
+      el('div', { className: 'kpi-sub', text: `~${kpis.estimatedTokens.toLocaleString('vi-VN')} tokens đã xử lý` })
+    ),
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Model đang phục vụ' }),
+      el('div', { className: 'kpi-val', text: aiStatus.effectiveModel || 'Chưa chọn' }),
+      el('div', { className: 'kpi-sub', text: `Nguồn: ${aiStatus.activeProfileName}` })
+    ),
+    el('div', { className: 'kpi' },
+      el('div', { className: 'kpi-label', text: 'Phòng học (24h)' }),
+      el('div', { className: 'kpi-val', text: String(kpis.activeRoomsCount) }),
+      el('div', { className: 'kpi-sub', text: aiStatus.effectiveAllowGuestAi ? 'Cho phép khách dùng AI' : 'Chỉ tài khoản đăng nhập dùng AI' })
+    )
+  );
+
+  // Daily bar chart
+  const chart = document.getElementById('dailyChart');
+  chart.replaceChildren();
+  const maxVal = Math.max(1, ...dailySeries.map((d) => Math.max(d.aiCalls, d.logins)));
+  for (const d of dailySeries) {
+    const aiH = Math.max(4, Math.round((d.aiCalls / maxVal) * 112));
+    const lgH = Math.max(4, Math.round((d.logins / maxVal) * 112));
+    const aiBar = document.createElement('div');
+    aiBar.className = 'bar-v ai';
+    aiBar.style.height = aiH + 'px';
+    aiBar.title = `${d.date}: ${d.aiCalls} lượt AI (${d.aiErrors} lỗi)`;
+    const lgBar = document.createElement('div');
+    lgBar.className = 'bar-v login';
+    lgBar.style.height = lgH + 'px';
+    lgBar.title = `${d.date}: ${d.logins} đăng nhập`;
+    chart.append(el('div', { className: 'chart-col' },
+      el('div', { className: 'chart-bars' }, aiBar, lgBar),
+      el('div', { className: 'chart-lbl', text: d.date.slice(5) })
+    ));
+  }
+
+  // Feature breakdown
+  const fb = document.getElementById('featureBars');
+  fb.replaceChildren();
+  if (!byFeature.length) {
+    fb.append(el('p', { className: 'muted', text: 'Chưa có lượt gọi AI nào được ghi nhận.' }));
+  } else {
+    const maxF = Math.max(1, ...byFeature.map((f) => f.total));
+    for (const f of byFeature) {
+      const pct = Math.max(4, Math.round((f.total / maxF) * 100));
+      const fill = el('div', { className: 'bar-fill' });
+      fill.style.width = pct + '%';
+      fb.append(el('div', { className: 'bar-row' },
+        el('div', { className: 'bar-head' },
+          el('strong', { text: FEATURE_LABELS[f.feature] || f.feature }),
+          el('span', { className: 'muted', text: `${f.total} lượt · TB ${f.avgLatency} ms` })
+        ),
+        el('div', { className: 'bar-track' }, fill)
+      ));
+    }
+  }
+
+  // Model table
+  const mb = document.getElementById('modelBreakdownBody');
+  mb.replaceChildren();
+  if (!byModel.length) {
+    mb.append(el('tr', {}, el('td', { text: 'Chưa có dữ liệu gọi model AI.' })));
+  } else {
+    for (const m of byModel) {
+      mb.append(el('tr', {},
+        el('td', { text: (m.provider || '').toUpperCase() }),
+        el('td', {}, el('code', { text: m.model })),
+        el('td', { text: String(m.total) }),
+        el('td', { text: `${m.okCount}/${m.total}` }),
+        el('td', { text: `${m.avgLatency} ms` })
+      ));
+    }
+  }
+
+  // Populate settings form & summary too
+  document.getElementById('activeConfigSummary').textContent =
+    `Đang dùng: ${aiStatus.activeProfileName} · Nhà cung cấp: ${(aiStatus.provider || '').toUpperCase()} · Model hiệu lực: ${aiStatus.effectiveModel || 'Chưa có'} `
+    + `· Khách dùng AI: ${aiStatus.effectiveAllowGuestAi ? 'Bật' : 'Tắt'} · Mở tính năng: ${aiStatus.effectiveOpenFeatures ? 'Bật' : 'Tắt'}`;
+  document.getElementById('useEnvBtn').style.display = aiStatus.activeProfileId === 'environment' ? 'none' : 'inline-flex';
+  document.getElementById('setAiEnabled').value = String(settings.aiEnabled);
+  document.getElementById('setMaintenanceMsg').value = settings.maintenanceMessage || '';
+  document.getElementById('setModelOverride').value = settings.modelOverride || '';
+  document.getElementById('setGuestAi').value = settings.allowGuestAiOverride || 'default';
+  document.getElementById('setOpenFeatures').value = settings.openFeaturesOverride || 'default';
+  document.getElementById('setRateLimit').value = String(settings.aiRateLimitPerHour || 40);
+  document.getElementById('setCustomHint').value = settings.customSystemHint || '';
+
+  // Top AI users table (in tab 4)
+  const tu = document.getElementById('topUsersBody');
+  tu.replaceChildren();
+  if (!topUsers.length) {
+    tu.append(el('tr', {}, el('td', { text: 'Chưa có thống kê người dùng AI.' })));
+  } else {
+    for (const u of topUsers) {
+      tu.append(el('tr', {},
+        el('td', {}, el('strong', { text: u.name })),
+        el('td', { text: u.email }),
+        el('td', { text: String(u.calls) }),
+        el('td', { text: `${u.okCalls}/${u.calls}` }),
+        el('td', { text: fmtTime(u.lastUsedAt) })
+      ));
+    }
+  }
+}
+
+async function loadProfiles() {
+  const r = await api('profiles');
+  const root = document.getElementById('profiles');
+  root.replaceChildren();
+  if (!r.profiles.length) {
+    root.append(el('p', { className: 'muted', text: 'Chưa có hồ sơ riêng. Đang sử dụng khóa từ biến môi trường nếu đã cài đặt.' }));
+  }
+  for (const p of r.profiles) {
+    const badges = el('div', { className: 'row' },
+      el('strong', { text: p.name }),
+      el('span', { className: 'pill neutral', text: p.provider === 'gemini' ? 'Gemini' : 'OpenAI' }),
+      p.active ? el('span', { className: 'pill', text: 'Đang kích hoạt' }) : null
+    );
+    const meta = el('div', { className: 'muted', text: `Model: ${p.model} · Khóa ${p.hint}` });
+    const actions = el('div', { className: 'row' });
+    if (!p.active) {
+      actions.append(btn('Dùng hồ sơ này', async () => {
+        await api('activate', { id: p.id });
+        say('Đã kích hoạt hồ sơ ' + p.name);
+        await Promise.all([loadProfiles(), loadOverview()]);
+      }, 'small'));
+    }
+    actions.append(btn('Kiểm tra khóa', async () => {
+      const res = await api('check', { id: p.id });
+      say(res.message);
+    }));
+    actions.append(btn('Sửa', () => {
+      document.getElementById('profileId').value = p.id;
+      providerEl.value = p.provider || 'openai';
+      syncProviderUI(false);
+      document.getElementById('name').value = p.name;
+      modelEl.value = p.model;
+      keyEl.value = '';
+      document.getElementById('formTitle').textContent = 'Sửa hồ sơ: ' + p.name;
+      document.getElementById('form').scrollIntoView({ behavior: 'smooth' });
+    }));
+    if (!p.active) {
+      actions.append(btn('Xóa', async () => {
+        if (!confirm('Xóa hồ sơ "' + p.name + '" trên máy chủ?')) return;
+        await api('remove', { id: p.id });
+        say('Đã xóa hồ sơ ' + p.name);
+        await loadProfiles();
+      }, 'danger small'));
+    }
+    root.append(el('div', { className: 'profile-item' }, el('div', {}, badges, meta), actions));
+  }
+}
+
+async function loadOverview() {
+  const data = await api('overview');
+  renderOverview(data);
+}
+
+async function loadUsers() {
+  const q = encodeURIComponent(document.getElementById('userSearchInput').value.trim());
+  const role = encodeURIComponent(document.getElementById('userRoleFilter').value);
+  const [uData, evData] = await Promise.all([
+    api(`users?query=${q}&role=${role}&limit=150`),
+    api('login-events?limit=60'),
+  ]);
+
+  const tbody = document.getElementById('usersTableBody');
+  tbody.replaceChildren();
+  if (!uData.users.length) {
+    tbody.append(el('tr', {}, el('td', { text: 'Không có tài khoản nào khớp bộ lọc.' })));
+  } else {
+    for (const u of uData.users) {
+      const sessionPill = u.activeSessions > 0
+        ? el('span', { className: 'pill', text: `${u.activeSessions} phiên đang bật` })
+        : el('span', { className: 'pill neutral', text: 'Ngoại tuyến' });
+      const gradeTxt = u.grade ? `Lớp ${u.grade}` : 'Chưa chọn khối';
+      const clsTxt = u.className ? ` · ${u.className}` : '';
+      const schoolTxt = u.school ? ` · ${u.school}` : '';
+      const actionCell = el('td');
+      if (u.activeSessions > 0) {
+        actionCell.append(btn('Đăng xuất phiên', async () => {
+          if (!confirm(`Đăng xuất toàn bộ ${u.activeSessions} phiên của ${u.name}?`)) return;
+          const res = await api('users/revoke-sessions', { userId: u.id });
+          say(`Đã thu hồi ${res.revoked} phiên đăng nhập của ${u.name}.`);
+          await Promise.all([loadUsers(), loadOverview()]);
+        }, 'danger small'));
+      } else {
+        actionCell.append(el('span', { className: 'muted', text: '—' }));
+      }
+      tbody.append(el('tr', {},
+        el('td', {}, el('strong', { text: u.name }), el('div', { className: 'muted', text: u.email })),
+        el('td', {}, el('span', { className: 'pill neutral', text: u.provider })),
+        el('td', {}, el('strong', { text: u.role }), el('div', { className: 'muted', text: gradeTxt + clsTxt + schoolTxt })),
+        el('td', { text: `${u.learnedWorks} bài · ${u.draftsCount} nháp · ${u.examsCount} đề` }),
+        el('td', {}, sessionPill),
+        el('td', {}, el('div', { text: fmtTime(u.lastLoginAt) }), el('div', { className: 'muted', text: `${u.aiCalls} lượt AI` })),
+        actionCell
+      ));
+    }
+  }
+
+  const evBody = document.getElementById('loginEventsBody');
+  evBody.replaceChildren();
+  if (!evData.events.length) {
+    evBody.append(el('tr', {}, el('td', { text: 'Chưa có sự kiện đăng nhập nào.' })));
+  } else {
+    for (const ev of evData.events) {
+      evBody.append(el('tr', {},
+        el('td', { text: fmtTime(ev.createdAt) }),
+        el('td', {}, el('span', { className: ev.event === 'logout' ? 'pill neutral' : 'pill', text: EVENT_LABELS[ev.event] || ev.event })),
+        el('td', { text: ev.name || '—' }),
+        el('td', { text: ev.email || '—' }),
+        el('td', { text: ev.provider || 'email' })
+      ));
+    }
+  }
+}
+
+async function loadAiLogs() {
+  const feature = encodeURIComponent(document.getElementById('logFeatureFilter').value);
+  const status = encodeURIComponent(document.getElementById('logStatusFilter').value);
+  const query = encodeURIComponent(document.getElementById('logSearchInput').value.trim());
+  const data = await api(`ai-logs?limit=100&feature=${feature}&status=${status}&query=${query}`);
+  const tbody = document.getElementById('aiLogsBody');
+  tbody.replaceChildren();
+  if (!data.logs.length) {
+    tbody.append(el('tr', {}, el('td', { text: 'Chưa có nhật ký gọi AI khớp bộ lọc.' })));
+    return;
+  }
+  for (const log of data.logs) {
+    const statusNode = log.status === 'ok'
+      ? el('span', { className: 'pill', text: `OK · ${log.statusCode}` })
+      : el('div', {}, el('span', { className: 'pill red', text: `Lỗi ${log.statusCode}` }), el('div', { className: 'muted', text: log.errorMsg || '' }));
+    tbody.append(el('tr', {},
+      el('td', { text: fmtTime(log.createdAt) }),
+      el('td', {}, el('strong', { text: log.userName || 'Khách thử nghiệm' }), el('div', { className: 'muted', text: log.userEmail || '—' })),
+      el('td', {}, el('span', { className: 'pill neutral', text: FEATURE_LABELS[log.feature] || log.feature })),
+      el('td', {}, el('div', { text: log.workTitle || log.workId || '—' })),
+      el('td', {}, el('code', { text: log.model || '—' }), el('div', { className: 'muted', text: (log.provider || '').toUpperCase() })),
+      el('td', {}, el('strong', { text: `${log.latencyMs} ms` }), el('div', { className: 'muted', text: `${log.promptChars} → ${log.replyChars} ký tự` })),
+      el('td', {}, statusNode)
+    ));
+  }
+}
+
+async function loadRooms() {
+  const data = await api('rooms');
+  const tbody = document.getElementById('roomsBody');
+  tbody.replaceChildren();
+  if (!data.rooms.length) {
+    tbody.append(el('tr', {}, el('td', { text: 'Chưa có phòng học nào trong 24 giờ qua.' })));
+    return;
+  }
+  const statusMap = { waiting: 'Chờ mở', active: 'Đang thi', closed: 'Đã kết thúc' };
+  for (const r of data.rooms) {
+    tbody.append(el('tr', {},
+      el('td', {}, el('code', { text: r.code })),
+      el('td', {}, el('strong', { text: r.title }), el('div', { className: 'muted', text: r.workTitle })),
+      el('td', { text: r.teacherName }),
+      el('td', {}, el('span', { className: r.status === 'active' ? 'pill' : 'pill neutral', text: statusMap[r.status] || r.status })),
+      el('td', { text: `${r.submittedCount}/${r.studentCount} học sinh` }),
+      el('td', { text: r.alertsCount ? `${r.alertsCount} cảnh báo` : '0' }),
+      el('td', { text: fmtTime(r.createdAt) })
+    ));
+  }
+}
+
+function showPayos(status) {
+  const message = status.configured
+    ? 'Đã lưu cấu hình payOS · Chưa kiểm tra kết nối · Chưa bật thanh toán.'
+    : 'Chưa có cấu hình payOS.';
+  document.getElementById('payosStatus').textContent = message;
+  document.getElementById('payosFeedback').textContent = message;
+}
+
+async function refreshCurrentTab() {
+  await loadOverview();
+  if (activeTab === 'api') await loadProfiles();
+  else if (activeTab === 'users') await loadUsers();
+  else if (activeTab === 'ai-logs') await loadAiLogs();
+  else if (activeTab === 'rooms') await loadRooms();
+}
+
+// Form handlers
+document.getElementById('refreshAllBtn').onclick = () => run(refreshCurrentTab);
+
+document.getElementById('useEnvBtn').onclick = () => run(async () => {
+  await api('use-env', {});
+  say('Đã chuyển AI về dùng khóa cấu hình môi trường (.env).');
+  await Promise.all([loadProfiles(), loadOverview()]);
+});
+
+document.getElementById('runtimeSettingsForm').onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    await api('settings', {
+      aiEnabled: document.getElementById('setAiEnabled').value === 'true',
+      maintenanceMessage: document.getElementById('setMaintenanceMsg').value.trim(),
+      modelOverride: document.getElementById('setModelOverride').value.trim(),
+      allowGuestAiOverride: document.getElementById('setGuestAi').value,
+      openFeaturesOverride: document.getElementById('setOpenFeatures').value,
+      aiRateLimitPerHour: Number(document.getElementById('setRateLimit').value),
+      customSystemHint: document.getElementById('setCustomHint').value.trim(),
+    });
+    say('Đã cập nhật cấu hình API & vận hành AI tức thì.');
+    await loadOverview();
+  });
+};
+
+document.getElementById('testAiForm').onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const outBox = document.getElementById('testAiResult');
+    outBox.style.display = 'block';
+    outBox.textContent = 'Đang gửi thử yêu cầu tới mô hình AI…';
+    const res = await api('test-ai', {
+      prompt: document.getElementById('testPrompt').value.trim(),
+      model: document.getElementById('testModel').value.trim() || undefined,
+    });
+    outBox.textContent = `[${res.provider.toUpperCase()} · ${res.model} · ${res.latencyMs} ms]\n\n${res.reply}`;
+    say('Thử nghiệm AI thành công (' + res.latencyMs + ' ms).');
+    await Promise.all([loadOverview(), loadAiLogs()]);
+  });
+};
+
+function resetProfileForm() {
+  document.getElementById('form').reset();
+  document.getElementById('profileId').value = '';
+  providerEl.value = 'gemini';
+  syncProviderUI(true);
+  document.getElementById('formTitle').textContent = 'Thêm hoặc Cập nhật Hồ sơ Khóa API';
+}
+document.getElementById('cancel').onclick = resetProfileForm;
+
+document.getElementById('form').onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const payload = {
+      id: document.getElementById('profileId').value || undefined,
+      provider: providerEl.value,
+      name: document.getElementById('name').value,
+      model: modelEl.value.trim(),
+      apiKey: keyEl.value.trim(),
+    };
+    await api('profiles', payload);
+    keyEl.value = '';
+    say('Đã lưu hồ sơ khóa API an toàn. Bấm "Dùng hồ sơ này" để kích hoạt.');
+    resetProfileForm();
+    await loadProfiles();
+  });
+};
+
+document.getElementById('userFilterBtn').onclick = () => run(loadUsers);
+document.getElementById('userSearchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') run(loadUsers);
+});
+document.getElementById('logFilterBtn').onclick = () => run(loadAiLogs);
+document.getElementById('clearLogsBtn').onclick = () => run(async () => {
+  if (!confirm('Xóa toàn bộ nhật ký gọi AI đã lưu?')) return;
+  const r = await api('ai-logs/clear', {});
+  say(`Đã xóa ${r.deleted} dòng nhật ký AI.`);
+  await Promise.all([loadAiLogs(), loadOverview()]);
+});
+
+const payosForm = document.getElementById('payosForm');
+document.getElementById('clearPayos').onclick = () => payosForm.reset();
+payosForm.onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const payload = {
+      clientId: document.getElementById('payosClient').value.trim(),
+      apiKey: document.getElementById('payosApi').value.trim(),
+      checksumKey: document.getElementById('payosChecksum').value.trim(),
+    };
+    document.getElementById('payosFeedback').textContent = 'Đang lưu…';
+    try {
+      const result = await api('payos', payload);
+      showPayos(result);
+      say('Đã lưu cấu hình payOS an toàn trên máy. Chưa bật thanh toán.');
+    } catch (error) {
+      document.getElementById('payosFeedback').textContent = 'Chưa lưu được: ' + error.message;
+    } finally {
+      payosForm.reset();
+      for (const field of Object.keys(payload)) payload[field] = '';
+    }
+  });
+};
+
+// Initial load & periodic auto-refresh
+syncProviderUI(true);
+Promise.all([loadOverview(), loadProfiles(), loadUsers(), loadAiLogs(), loadRooms(), api('payos').then(showPayos)])
+  .catch((e) => sayError(e.message));
+
+setInterval(() => {
+  if (!busy && document.getElementById('autoRefreshChk').checked && !document.hidden) {
+    refreshCurrentTab().catch(() => {});
+  }
+}, 10000);
+</script>
+</body>
+</html>

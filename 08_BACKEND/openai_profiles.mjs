@@ -34,6 +34,8 @@ export class OpenAIProfiles {
  encrypt(value){const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',this.key,iv);const encrypted=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);return JSON.stringify({iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')});}
  decrypt(value){const v=JSON.parse(value);const cipher=crypto.createDecipheriv('aes-256-gcm',this.key,Buffer.from(v.iv,'base64'));cipher.setAuthTag(Buffer.from(v.tag,'base64'));return Buffer.concat([cipher.update(Buffer.from(v.data,'base64')),cipher.final()]).toString('utf8');}
  list(){return this.db.prepare('SELECT id,name,provider,model,hint,active FROM ai_profiles ORDER BY name').all().map(p=>({...p,provider:p.provider||'openai',active:!!p.active}));}
+ hasEnvironmentKey(){return Boolean(this.fallbackKey);}
+ useEnvironment(){this.db.prepare('UPDATE ai_profiles SET active=0').run();}
  get(id){const p=this.db.prepare('SELECT * FROM ai_profiles WHERE id=?').get(id);if(!p)throw new Error('Không tìm thấy hồ sơ.');return {id:p.id,name:p.name,provider:p.provider||'openai',model:p.model,apiKey:this.decrypt(p.encrypted)};}
  config(){
   const p=this.db.prepare('SELECT * FROM ai_profiles WHERE active=1').get();
