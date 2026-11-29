@@ -213,6 +213,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(/^\d{4}-\d{2}-\d{2}$/.test(k)&&Number.isFinite(n)&&n>=0)activity[k]=Math.min(1000,Math.round(n));
    }
   }
+  const rawStreak=Number(raw.loginStreak);
+  const loginStreak=Number.isFinite(rawStreak)&&rawStreak>=0?Math.min(10000,Math.round(rawStreak)):0;
+  const rawBestStreak=Number(raw.bestLoginStreak);
+  const bestLoginStreak=Math.max(loginStreak,Number.isFinite(rawBestStreak)&&rawBestStreak>=0?Math.min(10000,Math.round(rawBestStreak)):0);
+  const lastLoginDate=typeof raw.lastLoginDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(raw.lastLoginDate.trim())?raw.lastLoginDate.trim():'';
+  const celebratedStreakMilestones=Array.isArray(raw.celebratedStreakMilestones)?[...new Set(raw.celebratedStreakMilestones.map(x=>Number(x)).filter(x=>x===10||x===50||x===100))].sort((a,b)=>a-b):[];
   return {
    ...(grade!==null?{grade}:{}),
    className:text(raw.className,30),
@@ -230,6 +236,10 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    examHistory,
    lastWork:text(raw.lastWork,60),
    activity,
+   loginStreak,
+   bestLoginStreak,
+   lastLoginDate,
+   celebratedStreakMilestones,
   };
  };
  const listBankItems=userId=>db.prepare('SELECT id,title,work_id,grade,questions_json,created_at,updated_at FROM question_banks WHERE user_id=? ORDER BY updated_at DESC').all(userId).map(r=>({
