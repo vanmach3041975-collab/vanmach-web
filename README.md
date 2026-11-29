@@ -1,4 +1,4 @@
-# Triển khai VănMạch Web lên Render.com (miễn phí 24/7)
+# Triển khai Văn Mạch Web lên Render.com (miễn phí 24/7)
 
 Thư mục này chỉ chứa mã nguồn sạch để đẩy lên GitHub và Render.com (không chứa `.env`, `.data`, SQLite, khóa mã hóa hoặc API key).
 

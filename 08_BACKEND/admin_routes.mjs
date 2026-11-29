@@ -168,7 +168,7 @@ export async function handleAdminApi({
         ? requestedModel
         : (settings.modelOverride || config.model);
       const prompt = cleanText(body.prompt, 1000) || 'Nêu ngắn gọn 2 ý nghĩa nhan đề Vợ nhặt của Kim Lân.';
-      const instructions = 'Bạn là trợ giảng Ngữ văn VănMạch. Trả lời tiếng Việt ngắn gọn, rõ ràng (tối đa 120 từ).'
+      const instructions = 'Bạn là trợ giảng Ngữ văn Văn Mạch. Trả lời tiếng Việt ngắn gọn, rõ ràng (tối đa 120 từ).'
         + (settings.customSystemHint ? `\nChỉ dẫn quản trị bổ sung: ${settings.customSystemHint}` : '');
       const startedAt = Date.now();
       try {

@@ -386,7 +386,7 @@ export class TelemetryService {
       return {
         id: u.id,
         email: u.email || '',
-        name: u.name || 'Người dùng VănMạch',
+        name: u.name || 'Người dùng Văn Mạch',
         provider: u.provider || 'email',
         verified: Boolean(u.verified),
         createdAt: u.created,

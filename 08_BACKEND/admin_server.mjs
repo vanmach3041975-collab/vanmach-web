@@ -19,7 +19,7 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 
 /**
  * Creates a standalone Admin Control Server sharing the same WAL SQLite database
- * with the main VănMạch server so API keys, runtime settings, user logins,
+ * with the main Văn Mạch server so API keys, runtime settings, user logins,
  * and AI telemetry can be controlled independently on port 8788.
  */
 export function createAdminServer({
@@ -165,6 +165,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.ADMIN_PORT ?? 8788);
   const host = process.env.ADMIN_HOST ?? '127.0.0.1';
   createAdminServer().listen(port, host, () => {
-    console.log(`VănMạch Admin Server đang chạy tại http://${host}:${port}`);
+    console.log(`Văn Mạch Admin Server đang chạy tại http://${host}:${port}`);
   });
 }

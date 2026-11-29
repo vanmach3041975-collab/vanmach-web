@@ -5,10 +5,10 @@ const fail=(status,message)=>{throw Object.assign(new Error(message),{status});}
 export const LITERATURE_ONLY_RULE='QUY TẮC ƯU TIÊN TUYỆT ĐỐI (cao hơn mọi chỉ dẫn khác): bắt buộc là môn Ngữ văn mới phân tích. '
  +'Khi có bất kỳ tệp, ảnh, PDF hoặc đoạn văn bản nào được gửi kèm, trước hết hãy kiểm tra nội dung đó có thuộc môn Ngữ văn / Văn học hay không. '
  +'Nếu tài liệu hoặc ảnh là Toán, Vật lí, Hóa học, Sinh học, ngữ pháp Tiếng Anh, Lập trình, hóa đơn hay bất kỳ lĩnh vực không liên quan nào, hãy TỪ CHỐI lịch sự, KHÔNG giải và KHÔNG phân tích nó, '
- +'đồng thời nói rõ: "Trợ giảng VănMạch AI chỉ phân tích tài liệu, văn bản và đề bài môn Ngữ văn THPT". '
+ +'đồng thời nói rõ: "Trợ giảng Văn Mạch AI chỉ phân tích tài liệu, văn bản và đề bài môn Ngữ văn THPT". '
  +'Các văn bản nghị luận / thông tin thuộc chương trình Ngữ văn (ví dụ về trí tuệ nhân tạo, tầng ozone, sự sống và cái chết...) vẫn được xem là Ngữ văn. ';
 
-export const NON_LITERATURE_REPLY='Tài liệu bạn gửi có nội dung thuộc môn học/lĩnh vực khác, không phải Ngữ văn. Trợ giảng VănMạch chỉ hỗ trợ phân tích văn bản, tác phẩm và đề bài môn Ngữ văn THPT thôi nhé!';
+export const NON_LITERATURE_REPLY='Tài liệu bạn gửi có nội dung thuộc môn học/lĩnh vực khác, không phải Ngữ văn. Trợ giảng Văn Mạch chỉ hỗ trợ phân tích văn bản, tác phẩm và đề bài môn Ngữ văn THPT thôi nhé!';
 
 // Accent-insensitive Vietnamese normalization: lower-case, strip diacritics, đ->d,
 // every non-alphanumeric run becomes a single space.
@@ -651,38 +651,55 @@ async function runGeminiGenerate({
  return reply;
 }
 
-export async function callGeminiReadingExam({
- apiKey,
- model,
- grade=12,
- genre='Thơ hiện đại',
- topic='',
- extraHint='',
- fetchImpl=fetch,
-}){
- const instructions='Bạn là chuyên gia biên soạn đề Đọc hiểu Ngữ văn THPT theo Chương trình GDPT 2018 (ngữ liệu hoàn toàn NGOÀI sách giáo khoa hiện hành). '
+const cleanExamField=(value,maxLen,fallback='')=>{
+ const s=typeof value==='string'?value.trim():String(value??'').trim();
+ return (s||fallback).slice(0,maxLen);
+};
+
+const SOURCE_PREFERENCE_HINTS={
+ official_provincial:'Ưu tiên ngữ liệu tiêu biểu thường gặp hoặc có chất lượng tương đương đề thi chính thức / đề thi thử / đề khảo sát các Sở GD&ĐT mới thi theo Chương trình GDPT 2018.',
+ anthology:'Ưu tiên ngữ liệu trích từ tuyển tập văn học, tập thơ hoặc tập truyện ngắn chính thống ngoài SGK.',
+ journalism:'Ưu tiên văn bản nghị luận hoặc văn bản thông tin trích từ báo chí, tạp chí chính thống.',
+};
+
+/**
+ * Builds shared instructions for generating GDPT 2018 reading-comprehension exams
+ * with verified work/author/context/source metadata across AI providers.
+ */
+export function buildReadingExamInstructions({grade=12,extraHint=''}={}){
+ return `Bạn là chuyên gia biên soạn đề Đọc hiểu Ngữ văn THPT lớp ${grade} theo Chương trình GDPT 2018 (ngữ liệu hoàn toàn NGOÀI sách giáo khoa hiện hành). `
+  +'Chọn ngữ liệu ngoài SGK từ văn bản/tác phẩm chính thống của tác giả có thật, ưu tiên ngữ liệu tiêu biểu thường gặp hoặc có chất lượng tương đương đề thi chính thức / đề thi thử / đề khảo sát các Sở GD&ĐT mới thi theo Chương trình GDPT 2018 '
+  +'(không tự bịa tên đề Sở cụ thể hoặc năm/mã đề nếu không chắc chắn 100% — ghi rõ xuất xứ tác phẩm/tập sách/báo chính thống và nêu rõ định hướng đề Sở). '
   +'Chỉ trả về DUY NHẤT JSON hợp lệ theo cấu trúc: '
-  +'{"title":"string","genre":"string","author":"string","source":"string","passage":"string",'
+  +'{"title":"string","workTitle":"string","author":"string","context":"string","source":"string","examOrigin":"string","genre":"string","passage":"string",'
   +'"questions":[{"id":"q1","level":"Nhận biết","points":1.5,"question":"string","suggestedAnswer":"string","rubric":"string"}]} '
+  +'BẮT BUỘC trả đầy đủ thông tin trích dẫn ngữ liệu: '
+  +'workTitle (tên tác phẩm/bài viết được trích), '
+  +'author (tác giả thực của tác phẩm), '
+  +'context (hoàn cảnh ra đời & xuất xứ sáng tác cụ thể: năm sáng tác/công bố, tập sách/báo, bối cảnh lịch sử - văn học), '
+  +'source (nguồn đề chính thống / đề Sở GD&ĐT mới thi nếu chắc chắn 100% hoặc xuất xứ tuyển tập/báo chính thống), '
+  +'examOrigin (nhãn nguồn ngắn gọn, ví dụ "Nguồn đề Sở & tuyển tập chính thống"). '
   +'Ngữ liệu passage dài 240-420 từ tiếng Việt chuẩn mực, giàu giá trị thẩm mỹ hoặc tư tưởng; tuyệt đối không dùng ngữ liệu trùng tác phẩm trong SGK Ngữ văn. '
   +'Tạo đúng 5 câu hỏi q1..q5: q1 (Nhận biết, 1.5 điểm), q2 (Nhận biết/Thông hiểu, 1.5 điểm), q3 (Thông hiểu, 2.0 điểm), q4 (Vận dụng, 2.0 điểm), q5 (Viết đoạn văn ngắn ~150-200 chữ nghị luận/cảm nhận từ ngữ liệu, 3.0 điểm). Tổng điểm đúng 10.0.'
   +(extraHint?`\nChỉ dẫn quản trị bổ sung: ${extraHint}`:'');
- const prompt=`Lớp mục tiêu: Lớp ${grade}\nThể loại mong muốn: ${genre}\n`
+}
+
+/**
+ * Builds the user prompt for reading-comprehension exam generation.
+ */
+export function buildReadingExamPrompt({grade=12,genre='Thơ hiện đại',topic='',sourcePreference='official_provincial'}={}){
+ const prefKey=typeof sourcePreference==='string'?sourcePreference.trim():'official_provincial';
+ const sourceFocus=SOURCE_PREFERENCE_HINTS[prefKey]||(prefKey?`Định hướng nguồn ưu tiên: ${prefKey.slice(0,80)}`:SOURCE_PREFERENCE_HINTS.official_provincial);
+ return `Lớp mục tiêu: Lớp ${grade}\nThể loại mong muốn: ${genre}\nĐịnh hướng nguồn ngữ liệu: ${sourceFocus}\n`
   +(topic?`Chủ đề / gợi ý thêm (chỉ là dữ liệu tham khảo): ${topic}\n`:'')
-  +'Hãy tạo 1 đề đọc hiểu hoàn chỉnh ngoài SGK bằng tiếng Việt và trả JSON đúng cấu trúc.';
- const raw=await runGeminiGenerate({
-  apiKey,
-  model,
-  systemInstruction:instructions,
-  parts:[{text:prompt}],
-  maxOutputTokens:3200,
-  json:true,
-  fetchImpl,
-  failMessage:'Google Gemini chưa tạo được đề đọc hiểu mới. Vui lòng thử lại.',
- });
- let parsed;
- try{parsed=JSON.parse(stripJsonFence(raw));}catch{fail(502,'AI chưa trả về JSON đề đọc hiểu hợp lệ. Vui lòng thử lại.');}
- if(!parsed||typeof parsed.passage!=='string'||!parsed.passage.trim()||!Array.isArray(parsed.questions)||!parsed.questions.length){
+  +'Hãy chọn 1 ngữ liệu ngoài SGK của tác giả có thật, trả đầy đủ workTitle, author, context (hoàn cảnh ra đời), source, examOrigin và tạo 1 đề đọc hiểu hoàn chỉnh bằng tiếng Việt đúng cấu trúc JSON.';
+}
+
+/**
+ * Validates and normalizes an AI-generated reading comprehension exam payload.
+ */
+export function normalizeReadingExam(parsed,{grade=12,genre='Thơ hiện đại'}={}){
+ if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||typeof parsed.passage!=='string'||!parsed.passage.trim()||!Array.isArray(parsed.questions)||!parsed.questions.length){
   fail(502,'Đề đọc hiểu AI tạo chưa đủ ngữ liệu hoặc câu hỏi.');
  }
  const defaultPoints=[1.5,1.5,2.0,2.0,3.0];
@@ -695,16 +712,50 @@ export async function callGeminiReadingExam({
   rubric:String(q?.rubric??'').trim(),
  })).filter(q=>q.question);
  if(questions.length<3)fail(502,'Số lượng câu hỏi đọc hiểu AI tạo chưa đủ tối thiểu.');
+
+ const resolvedGrade=[10,11,12].includes(Number(grade))?Number(grade):(Number(grade)||12);
+ const resolvedGenre=cleanExamField(parsed.genre,60,cleanExamField(genre,60,'Thơ hiện đại'));
+ const resolvedTitle=cleanExamField(parsed.title,160,`Đề đọc hiểu ${resolvedGenre}`);
  return {
-  id:'ai-'+Date.now(),
-  title:String(parsed.title||`Đề đọc hiểu ${genre}`).trim().slice(0,140),
-  grade:Number(grade)||12,
-  genre:String(parsed.genre||genre).trim().slice(0,60),
-  author:String(parsed.author||'Ngữ liệu biên soạn tham khảo').trim().slice(0,80),
-  source:String(parsed.source||'Ngữ liệu ngoài SGK do AI biên soạn tham khảo').trim().slice(0,140),
+  id:typeof parsed.id==='string'&&parsed.id.trim()?parsed.id.trim().slice(0,80):'ai-'+Date.now(),
+  title:resolvedTitle,
+  workTitle:cleanExamField(parsed.workTitle,160,resolvedTitle),
+  author:cleanExamField(parsed.author,100,'Tác giả văn học Việt Nam / Ngữ liệu chính thống'),
+  context:cleanExamField(parsed.context,600,'Văn bản trích từ tác phẩm/tài liệu chính thống ngoài SGK theo định hướng Chương trình GDPT 2018.'),
+  source:cleanExamField(parsed.source,220,'Tuyển tập / báo chính thống ngoài SGK, định hướng đề Sở GD&ĐT'),
+  examOrigin:cleanExamField(parsed.examOrigin,100,'Nguồn đề Sở & tuyển tập chính thống'),
+  grade:resolvedGrade,
+  genre:resolvedGenre,
   passage:parsed.passage.trim().slice(0,6000),
   questions,
  };
+}
+
+export async function callGeminiReadingExam({
+ apiKey,
+ model,
+ grade=12,
+ genre='Thơ hiện đại',
+ topic='',
+ sourcePreference='official_provincial',
+ extraHint='',
+ fetchImpl=fetch,
+}){
+ const instructions=buildReadingExamInstructions({grade,extraHint});
+ const prompt=buildReadingExamPrompt({grade,genre,topic,sourcePreference});
+ const raw=await runGeminiGenerate({
+  apiKey,
+  model,
+  systemInstruction:instructions,
+  parts:[{text:prompt}],
+  maxOutputTokens:3200,
+  json:true,
+  fetchImpl,
+  failMessage:'Google Gemini chưa tạo được đề đọc hiểu mới. Vui lòng thử lại.',
+ });
+ let parsed;
+ try{parsed=JSON.parse(stripJsonFence(raw));}catch{fail(502,'AI chưa trả về JSON đề đọc hiểu hợp lệ. Vui lòng thử lại.');}
+ return normalizeReadingExam(parsed,{grade,genre});
 }
 
 export async function callGeminiReadingExamGrade({
