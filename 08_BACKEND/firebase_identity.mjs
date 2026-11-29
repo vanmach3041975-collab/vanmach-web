@@ -12,8 +12,10 @@ export function firebaseVerifier(projectId, keys = createRemoteJWKSet(new URL(
         algorithms:['RS256'], audience:projectId,
         issuer:`https://securetoken.google.com/${projectId}`,
         requiredClaims:['exp','iat','auth_time','sub'],
+        clockTolerance:60,
       });
-      if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128 || !Number.isInteger(payload.auth_time) || payload.auth_time > Date.now()/1000 || payload.iat > Date.now()/1000) throw Error('invalid identity');
+      const nowSkew = Date.now()/1000 + 60;
+      if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128 || !Number.isInteger(payload.auth_time) || payload.auth_time > nowSkew || payload.iat > nowSkew) throw Error('invalid identity');
       return payload;
     } catch {
       throw Object.assign(new Error('Phiên Firebase không hợp lệ hoặc đã hết hạn. Hãy đăng nhập lại.'), {status:401});

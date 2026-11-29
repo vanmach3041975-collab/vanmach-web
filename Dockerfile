@@ -7,7 +7,7 @@ COPY 08_BACKEND/*.mjs ./
 COPY 08_BACKEND/admin.html ./
 COPY 02_FLUTTER_APP/assets/content/works.json /app/02_FLUTTER_APP/assets/content/works.json
 COPY 02_FLUTTER_APP/build/web /app/02_FLUTTER_APP/build/web
-RUN mkdir -p /data && chmod 777 /data
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     VANMACH_DATA_DIR=/data \
@@ -16,4 +16,5 @@ ENV NODE_ENV=production \
     VANMACH_UNLIMITED_AI=1 \
     VANMACH_OPEN_FEATURES=1
 EXPOSE 8787
+USER node
 CMD ["node", "server.mjs"]

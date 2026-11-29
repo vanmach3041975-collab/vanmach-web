@@ -21,7 +21,10 @@ export class OpenAIProfiles {
   this.fallbackProvider=detectProvider(fallbackKey, fallbackProvider || 'openai');
   if(keyFile){
    fs.mkdirSync(path.dirname(keyFile),{recursive:true});
-   if(!fs.existsSync(keyFile))fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600,flag:'wx'});
+   if(!fs.existsSync(keyFile)){
+    try{fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600,flag:'wx'});}
+    catch(e){if(e.code!=='EEXIST')throw e;}
+   }
    this.key=fs.readFileSync(keyFile);
   }else this.key=crypto.randomBytes(32);
   if(this.key.length!==32)throw new Error('Invalid local encryption key');

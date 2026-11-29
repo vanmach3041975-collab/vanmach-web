@@ -78,7 +78,11 @@ export class AuthService {
   if(!consumed.changes)fail(400,'Mã đã dùng hoặc hết hiệu lực. Hãy yêu cầu mã mới.');
   // Keep passwordless identity separate from password/Firebase accounts.
   let u=this.db.prepare("SELECT * FROM auth_users WHERE provider='email_otp' AND subject=?").get(email);
-  if(!u){u={id:random(),email,name:'',password:null,provider:'email_otp',subject:email,verified:1,complete:0,created:this.now()};this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));}
+  if(!u){
+   const candidate={id:random(),email,name:'',password:null,provider:'email_otp',subject:email,verified:1,complete:0,created:this.now()};
+   this.db.prepare('INSERT OR IGNORE INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(candidate));
+   u=this.db.prepare("SELECT * FROM auth_users WHERE provider='email_otp' AND subject=?").get(email)??candidate;
+  }
   return this.session(u);
  }
  publicUser(u){return {id:u.id,email:u.email,name:u.name,provider:u.provider,emailVerified:!!u.verified,profileComplete:!!u.complete};}
@@ -132,8 +136,9 @@ export class AuthService {
   let u=this.db.prepare("SELECT * FROM auth_users WHERE provider='firebase' AND subject=?").get(subject);
   if(!u){
    const name=typeof claims.name==='string'?claims.name.trim().slice(0,40):'';
-   u={id:random(),email:emailOf(claims.email),name,password:null,provider:'firebase',subject,verified:claims.email_verified===true?1:0,complete:name.length>=2?1:0,created:this.now()};
-   this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));
+   const candidate={id:random(),email:emailOf(claims.email),name,password:null,provider:'firebase',subject,verified:claims.email_verified===true?1:0,complete:name.length>=2?1:0,created:this.now()};
+   this.db.prepare('INSERT OR IGNORE INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(candidate));
+   u=this.db.prepare("SELECT * FROM auth_users WHERE provider='firebase' AND subject=?").get(subject)??candidate;
   }
   // A Firebase login is exchanged for the existing server session format.
   // Limit this session to the verified ID token lifetime.

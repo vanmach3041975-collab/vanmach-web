@@ -61,6 +61,11 @@ export function createAdminServer({
   const rates = new Map();
   const limit = (key, max, window = 3600000) => {
     const now = Date.now();
+    if (rates.size > 2000) {
+      for (const [k, v] of rates) {
+        if (v.until < now) rates.delete(k);
+      }
+    }
     let entry = rates.get(key);
     if (!entry || entry.until < now) {
       entry = { until: now + window, n: 0 };
@@ -82,9 +87,8 @@ export function createAdminServer({
       const ip = req.socket.remoteAddress ?? 'local';
 
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      enforceAdminAccess(req, { localHost, origin });
-
-      if (origin) {
+      const allowedOrigin = origin && (origin === appOrigin || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`);
+      if (allowedOrigin) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Token, X-VanMach-Admin-Secret');
@@ -94,6 +98,7 @@ export function createAdminServer({
         res.writeHead(204);
         return res.end();
       }
+      enforceAdminAccess(req, { localHost, origin });
 
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/admin')) {
         const html = renderAdminHtml({ adminToken, standalone: true, appOrigin });

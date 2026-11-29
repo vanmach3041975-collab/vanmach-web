@@ -77,7 +77,11 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
  const freeAccess=new FreeAccess(db);
  const rates=new Map();
  const limit=(key,max,window=3600000)=>{
-  const now=Date.now();let entry=rates.get(key);
+  const now=Date.now();
+  if(rates.size>2000){
+   for(const [k,v] of rates){if(v.until<now)rates.delete(k);}
+  }
+  let entry=rates.get(key);
   if(!entry||entry.until<now){entry={until:now+window,n:0};rates.set(key,entry);}
   if(++entry.n>max)fail(429,'Đã đến giới hạn sử dụng tạm thời. Vui lòng thử lại sau.');
  };
@@ -249,6 +253,25 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     playedWorks:completedWorkIds,
    };
   }
+  let crossword=null;
+  if(raw.crossword&&typeof raw.crossword==='object'&&!Array.isArray(raw.crossword)){
+   const cw=raw.crossword;
+   const clampInt=(val,max)=>{
+    const n=Number(val);
+    return Number.isFinite(n)&&n>=0?Math.min(max,Math.round(n)):0;
+   };
+   const cleanIds=(arr,maxItems,maxLen)=>Array.isArray(arr)
+    ?[...new Set(arr.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,maxLen)))].slice(0,maxItems)
+    :[];
+   crossword={
+    xp:clampInt(cw.xp,1000000),
+    totalScore:clampInt(cw.totalScore,10000000),
+    puzzlesSolved:clampInt(cw.puzzlesSolved,100000),
+    wordsSolved:clampInt(cw.wordsSolved,1000000),
+    bestTimeSeconds:clampInt(cw.bestTimeSeconds,360000),
+    completedWorkIds:cleanIds(cw.completedWorkIds,120,60),
+   };
+  }
   return {
    ...(grade!==null?{grade}:{}),
    className:text(raw.className,30),
@@ -272,6 +295,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    lastLoginDate,
    celebratedStreakMilestones,
    ...(cardDuel?{cardDuel}:{}),
+   ...(crossword?{crossword}:{}),
   };
  };
  const listBankItems=userId=>db.prepare('SELECT id,title,work_id,grade,questions_json,created_at,updated_at FROM question_banks WHERE user_id=? ORDER BY updated_at DESC').all(userId).map(r=>({
@@ -396,15 +420,21 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    const internalHealthProbe=!origin&&req.method==='GET'&&url.pathname==='/api/health';
    if(!localHost&&host!==publicHost&&!internalHealthProbe)fail(403,'Địa chỉ máy chủ chưa được cấu hình.');
    const appleCallback=url.pathname==='/api/auth/callback/apple'&&req.method==='POST';
+   const isAdminRoute=url.pathname==='/admin'||url.pathname.startsWith('/api/admin/');
    if(origin){let parsed;try{parsed=new URL(origin);}catch{fail(403,'Nguồn truy cập không hợp lệ.');}
     if(!appleCallback&&origin!==auth.base&&(!['http:','https:'].includes(parsed.protocol)||!['localhost','127.0.0.1','[::1]'].includes(parsed.hostname)))fail(403,'Nguồn truy cập không được phép.');
-    res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');
-    res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization, X-Admin-Token, X-VanMach-Admin-Secret');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+    const sameHostOrigin=origin===`http://${req.headers.host}`||origin===`https://${req.headers.host}`;
+    if(!isAdminRoute||sameHostOrigin){
+     res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');
+     res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization, X-Admin-Token, X-VanMach-Admin-Secret');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+    }
    }
    res.setHeader('X-Content-Type-Options','nosniff');
    if(req.method==='OPTIONS'){res.writeHead(204);return res.end();}
-   const ip=req.socket.remoteAddress??'local';
-   if(url.pathname==='/admin'||url.pathname.startsWith('/api/admin/')){
+   const trustProxy=process.env.TRUST_PROXY==='1'||Boolean(process.env.RENDER_EXTERNAL_URL);
+   const fwdFirst=trustProxy&&typeof req.headers['x-forwarded-for']==='string'?req.headers['x-forwarded-for'].split(',')[0].trim():'';
+   const ip=(fwdFirst&&fwdFirst.length<=64)?fwdFirst:(req.socket.remoteAddress??'local');
+   if(isAdminRoute){
     enforceAdminAccess(req,{localHost,origin});
    }
    const oauthCallback=url.pathname.match(/^\/api\/auth\/callback\/(google|apple)$/);
@@ -424,6 +454,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'});return res.end(html);
    }
    if(url.pathname.startsWith('/__/auth/')||url.pathname.startsWith('/__/firebase/')){
+    limit('requests:'+ip,1800,600000);
     if(!['GET','POST','HEAD'].includes(req.method))fail(405,'Phương thức không hợp lệ.');
     const projectId=text(auth.config?.firebaseProjectId,120);
     if(!projectId||!/^[A-Za-z0-9._-]+$/.test(projectId))fail(404,'Không tìm thấy tệp.');
@@ -460,21 +491,26 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(hopByHopRes.has(lower)||lower==='set-cookie')continue;
      res.setHeader(lower,v);
     }
-    const setCookies=typeof upstream.headers.getSetCookie==='function'
+    const domainPattern=new RegExp(`;\\s*Domain=${projectId.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\.firebaseapp\\.com`,'gi');
+    const setCookies=(typeof upstream.headers.getSetCookie==='function'
      ?upstream.headers.getSetCookie()
-     :(upstream.headers.get('set-cookie')?[upstream.headers.get('set-cookie')]:[]);
+     :(upstream.headers.get('set-cookie')?[upstream.headers.get('set-cookie')]:[]))
+     .map(c=>String(c).replace(domainPattern,''));
     if(setCookies.length)res.setHeader('set-cookie',setCookies);
     if(req.method==='HEAD'||upstream.status===204||upstream.status===304){
      res.writeHead(upstream.status);
      return res.end();
     }
     const payload=Buffer.from(await upstream.arrayBuffer());
+    if(payload.length>5242880)fail(502,'Phản hồi xác thực quá lớn.');
     res.writeHead(upstream.status);
     return res.end(payload);
    }
    if(!url.pathname.startsWith('/api/')){
     if(req.method!=='GET')fail(405,'Phương thức không hợp lệ.');
-    const decoded=decodeURIComponent(url.pathname);
+    let decoded;
+    try{decoded=decodeURIComponent(url.pathname);}catch{fail(400,'Đường dẫn không hợp lệ.');}
+    if(decoded.includes('\0'))fail(400,'Đường dẫn không hợp lệ.');
     let file=path.resolve(webDir,'.'+decoded);
     if(file!==webDir&&!file.startsWith(webDir+path.sep))fail(403,'Đường dẫn không hợp lệ.');
     if(fs.existsSync(file)&&fs.statSync(file).isDirectory())file=path.join(file,'index.html');
@@ -874,6 +910,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const tracked=await runTrackedAi({account,feature:'tutor',s,config,workId:work?.id||'custom',workTitle:work?work.title:(customTitle||'Trợ giảng Ngữ văn tự do'),promptChars},async()=>{
       const userBucket=account?'ai-user:'+new Date().toISOString().slice(0,10)+':'+account.id:null;
       const day=new Date().toISOString().slice(0,10),bucket='ai:'+day+':'+config.id;
+      limit('ai-tutor:'+(account?account.id:ip),s.aiRateLimitPerHour,3600000);
       if(!unlimitedAi){
        limit('ai:'+ip,s.aiRateLimitPerHour);
        if(userBucket){
@@ -972,7 +1009,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
     const shuffleQuestions=Boolean(body.shuffleQuestions);
     const member={id:secret(),token:secret(),role:'teacher',name:text(body.name,40)||'Giáo viên'};
-    const room={code,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,...(isCustomRoom?{customTitle,customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created:Date.now()};
+    const room={code,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,creatorUserId:creator?.id??null,...(isCustomRoom?{customTitle,customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created:Date.now()};
     const sRoom=runtimeSettings();
     if(creator&&!effectiveAllowGuestAi(sRoom)&&!effectiveOpenFeatures(sRoom)&&!entitlementsFor(budget,creator.id).unlimitedManualRooms)freePermit=freeAccess.reserve(creator.id,'room');
     putRoom(room);if(freePermit)freeAccess.finish(freePermit);freePermit=null;return send(201,{...view(room,member),token:member.token});
@@ -1099,6 +1136,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(action==='essay-review'&&req.method==='POST'){
      if(member.role!=='teacher')fail(403,'Chỉ giáo viên mới được nhờ AI gợi ý nhận xét.');
      const s=runtimeSettings();
+     if(!effectiveAllowGuestAi(s)&&!room.creatorUserId){
+      const bearerTok=(req.headers.authorization??'').replace(/^Bearer /,'');
+      const hasAccountToken=bearerTok&&bearerTok!==member.token;
+      if(hasAccountToken){auth.user(bearerTok);}
+      else{fail(401,'Hãy đăng nhập tài khoản trước khi tạo phòng và dùng AI gợi ý nhận xét.');}
+     }
      limit('essay-review:'+member.id,s.aiRateLimitPerHour,3600000);
      const studentId=text(body.studentId,80);
      const questionId=text(body.questionId,80);
