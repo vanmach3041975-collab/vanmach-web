@@ -80,6 +80,19 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
  const orders=new PaymentOrders(db,{budget,client:paymentClient,settings:payments,enabled:false,
   confirmationUntil:Number(process.env.PAYOS_WEBHOOK_CONFIRM_BEFORE??0)});
  const freeAccess=new FreeAccess(db);
+ const staticEtagCache=new Map();
+ const etagForStatic=(file,stat)=>{
+  const cached=staticEtagCache.get(file);
+  if(cached&&cached.size===stat.size&&cached.mtimeMs===stat.mtimeMs)return cached.etag;
+  const hash=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0,16);
+  const etag=`W/"${stat.size}-${hash}"`;
+  if(staticEtagCache.size>=500){
+   const oldest=staticEtagCache.keys().next().value;
+   if(oldest!==undefined)staticEtagCache.delete(oldest);
+  }
+  staticEtagCache.set(file,{size:stat.size,mtimeMs:stat.mtimeMs,etag});
+  return etag;
+ };
  const rates=new Map();
  const limit=(key,max,window=3600000)=>{
   const now=Date.now();
@@ -512,7 +525,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     return res.end(payload);
    }
    if(!url.pathname.startsWith('/api/')){
-    if(req.method!=='GET')fail(405,'Phương thức không hợp lệ.');
+    if(!['GET','HEAD'].includes(req.method))fail(405,'Phương thức không hợp lệ.');
     let decoded;
     try{decoded=decodeURIComponent(url.pathname);}catch{fail(400,'Đường dẫn không hợp lệ.');}
     if(decoded.includes('\0'))fail(400,'Đường dẫn không hợp lệ.');
@@ -521,17 +534,26 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(fs.existsSync(file)&&fs.statSync(file).isDirectory())file=path.join(file,'index.html');
     if(!fs.existsSync(file)) {if(path.extname(file))fail(404,'Không tìm thấy tệp.');file=path.join(webDir,'index.html');}
     if(!fs.existsSync(file))fail(503,'Chưa có bản web. Chạy flutter build web trước.');
-    const ext=path.extname(file);
+    const ext=path.extname(file).toLowerCase();
     const stat=fs.statSync(file);
-    const etag=`W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
-    const cache=ext==='.wasm'?'public, max-age=604800':'no-cache';
-    const headers={'Content-Type':mime[ext]??'application/octet-stream','Cache-Control':cache,'ETag':etag};
-    if(ext==='.html')headers['Cross-Origin-Opener-Policy']='same-origin-allow-popups';
+    const etag=etagForStatic(file,stat);
+    const relPosix=path.relative(webDir,file).split(path.sep).join('/');
+    const baseName=path.basename(file);
+    const isHashedImmutable=/\.[a-f0-9]{8,}\.(js|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
+    let cache='no-cache';
+    if(ext==='.html')cache='no-cache';
+    else if(ext==='.wasm')cache='public, max-age=604800';
+    else if(isHashedImmutable)cache='public, max-age=31536000, immutable';
+    else if(['.otf','.ttf','.woff2','.webp','.png','.jpg','.jpeg','.svg','.ico'].includes(ext))cache='public, max-age=604800, stale-while-revalidate=86400';
+    else if(ext==='.json'&&relPosix.startsWith('assets/'))cache='public, max-age=300, stale-while-revalidate=86400';
+    const baseHeaders={'Content-Type':mime[ext]??'application/octet-stream','Cache-Control':cache,'ETag':etag};
+    if(ext==='.html')baseHeaders['Cross-Origin-Opener-Policy']='same-origin-allow-popups';
     if(req.headers['if-none-match']===etag){
-     res.writeHead(304,headers);
+     res.writeHead(304,baseHeaders);
      return res.end();
     }
-    res.writeHead(200,headers);
+    res.writeHead(200,{...baseHeaders,'Content-Length':String(stat.size)});
+    if(req.method==='HEAD')return res.end();
     return fs.createReadStream(file).pipe(res);
    }
    limit('requests:'+ip,1800,600000);

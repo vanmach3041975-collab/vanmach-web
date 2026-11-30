@@ -9,6 +9,11 @@
   <meta name="theme-color" content="#FAF8F3">
   <meta name="description" content="Văn Mạch — học Ngữ văn THPT qua sơ đồ, AI và trải nghiệm tương tác.">
 
+  <!-- Speed up Flutter Web & CanvasKit / Firebase handshake -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preload" href="main.dart.561bfefa.js" as="script">
+  <link rel="preload" href="assets/assets/content/works.json" as="fetch" crossorigin>
+
   <!-- iOS / Mobile Web meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -43,6 +48,8 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
+      padding: 24px;
+      text-align: center;
       background: #FAF8F3;
       color: #12394D;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -65,6 +72,20 @@
     #vanmach-loader .sub {
       font-size: 13px;
       color: #6B7D82;
+      max-width: 320px;
+      line-height: 1.45;
+    }
+    #vanmach-recover {
+      display: none;
+      margin-top: 8px;
+      padding: 9px 18px;
+      border: 1px solid #247C78;
+      border-radius: 999px;
+      background: #247C78;
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
     }
     @keyframes vanmach-spin {
       to { transform: rotate(360deg); }
@@ -76,24 +97,60 @@
     <div class="dot"></div>
     <div class="title">Văn Mạch</div>
     <div class="sub">Đang mở không gian học Ngữ văn…</div>
+    <button id="vanmach-recover" type="button" onclick="window.__vanmachHardReload && window.__vanmachHardReload()">
+      Tải lại nhanh
+    </button>
   </div>
   <script>
-    window.addEventListener('flutter-first-frame', function () {
-      var loader = document.getElementById('vanmach-loader');
-      if (loader) {
-        loader.style.opacity = '0';
-        setTimeout(function () { loader.remove(); }, 190);
-      }
-    });
-  </script>
-  <script>
     (function () {
+      var bootDone = false;
+
+      window.__vanmachHardReload = function () {
+        var cleanup = [];
+        if ('serviceWorker' in navigator) {
+          cleanup.push(
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (reg) {
+                return reg.unregister().catch(function () {});
+              }));
+            }).catch(function () {})
+          );
+        }
+        if ('caches' in window) {
+          cleanup.push(
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (key) {
+                return caches.delete(key).catch(function () {});
+              }));
+            }).catch(function () {})
+          );
+        }
+        Promise.all(cleanup).finally(function () {
+          try {
+            var u = new URL(window.location.href);
+            u.searchParams.set('v', String(Date.now()));
+            window.location.replace(u.toString());
+          } catch (_) {
+            window.location.reload();
+          }
+        });
+      };
+
+      function showRecover(msg) {
+        var sub = document.querySelector('#vanmach-loader .sub');
+        var btn = document.getElementById('vanmach-recover');
+        if (sub && msg) sub.textContent = msg;
+        if (btn) btn.style.display = 'inline-block';
+      }
+      window.__vanmachShowRecover = showRecover;
+
+      // Clear legacy self-reloading Flutter SW caches without triggering reload loops
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistrations().then(function (regs) {
           regs.forEach(function (reg) {
             var sw = reg.active || reg.waiting || reg.installing;
             if (!sw || !sw.scriptURL || sw.scriptURL.indexOf('flutter_service_worker.js') !== -1) {
-              reg.unregister();
+              reg.unregister().catch(function () {});
             }
           });
         }).catch(function () {});
@@ -102,14 +159,31 @@
         caches.keys().then(function (keys) {
           keys.forEach(function (key) {
             if (key.indexOf('flutter-app-cache') !== -1) {
-              caches.delete(key);
+              caches.delete(key).catch(function () {});
             }
           });
         }).catch(function () {});
       }
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('pwa-sw.js').catch(function () {});
-      }
+
+      var watchdogTimer = setTimeout(function () {
+        if (!bootDone) {
+          showRecover('Đang kết nối máy chủ Văn Mạch (lần đầu hoặc lúc máy chủ thức giấc có thể mất vài giây)…');
+        }
+      }, 10000);
+
+      window.addEventListener('flutter-first-frame', function () {
+        bootDone = true;
+        clearTimeout(watchdogTimer);
+        var loader = document.getElementById('vanmach-loader');
+        if (loader) {
+          loader.style.opacity = '0';
+          setTimeout(function () { loader.remove(); }, 190);
+        }
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('pwa-sw.js', { updateViaCache: 'none' }).catch(function () {});
+        }
+      }, { once: true });
+
       window.__vanmachInstallPrompt = null;
       window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
@@ -141,6 +215,6 @@
       };
     })();
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="flutter_bootstrap.js" async onerror="window.__vanmachShowRecover && window.__vanmachShowRecover('Kết nối gián đoạn khi tải ứng dụng.')"></script>
 </body>
 </html>
