@@ -1,6 +1,7 @@
 const DEFAULT_AI_ESTIMATE_NOTE='Ước lượng dựa trên đặc điểm văn phong ngôn ngữ, chỉ mang tính tham khảo — giáo viên là người đánh giá cuối cùng.';
 
 const TIER1_AI_CLICHES=[
+ // Strong literary AI clichés (both formatted & clean plain-prose)
  'không chỉ dừng lại ở',
  'một cách sâu sắc và tinh tế',
  'sâu sắc và tinh tế',
@@ -27,6 +28,54 @@ const TIER1_AI_CLICHES=[
  'qua lăng kính nghệ thuật',
  'làm say đắm lòng người',
  'khơi gợi trong lòng người đọc',
+ // Clean-prose ChatGPT/Gemini/Claude Vietnamese literature idioms
+ 'tác giả đã khéo léo',
+ 'nhà văn đã khéo léo',
+ 'nhà thơ đã khéo léo',
+ 'sự kết hợp hài hòa',
+ 'khắc họa rõ nét',
+ 'khắc họa chân thực',
+ 'khắc họa sâu sắc',
+ 'thể hiện rõ nét',
+ 'làm nổi bật lên',
+ 'mang đến cho người đọc',
+ 'đem lại cho người đọc',
+ 'tạo nên một bức tranh',
+ 'vẽ nên một bức tranh',
+ 'bức tranh thiên nhiên',
+ 'hiện lên đầy sống động',
+ 'giàu sức gợi',
+ 'giàu tính biểu cảm',
+ 'giàu giá trị nhân đạo',
+ 'giá trị nghệ thuật đặc sắc',
+ 'thành công trong việc',
+ 'điểm nhấn đặc sắc',
+ 'chính sự kết hợp',
+ 'chính điều này đã',
+ 'tất cả đã tạo nên',
+ 'từ những chi tiết trên',
+ 'qua những vần thơ',
+ 'qua ngòi bút tài hoa',
+ 'ngòi bút tài hoa của',
+ 'tấm lòng nhân đạo sâu sắc',
+ 'khơi gợi cảm xúc',
+ 'chạm đến trái tim người đọc',
+ 'dư âm sâu lắng',
+ 'mang đậm dấu ấn',
+ 'cấu trúc chặt chẽ',
+ 'tạo nên chiều sâu',
+ 'vẽ ra trước mắt người đọc',
+ 'là minh chứng rõ nét',
+ 'phản ánh chân thực',
+ 'thông qua hình ảnh',
+ 'qua hình tượng nhân vật',
+ 'không chỉ mang ý nghĩa',
+ 'không chỉ thể hiện',
+ 'mà còn là lời khẳng định',
+ 'giúp người đọc cảm nhận sâu sắc',
+ 'vẻ đẹp tâm hồn cao quý',
+ 'tinh thần lạc quan cách mạng',
+ 'chất thơ bay bổng',
 ];
 
 const TIER2_DISCOURSE_TRANSITIONS=[
@@ -49,6 +98,15 @@ const TIER2_DISCOURSE_TRANSITIONS=[
  'đặc biệt là',
  'có thể thấy rằng',
  'có thể nói rằng',
+ 'chính vì vậy',
+ 'không chỉ vậy',
+ 'hơn thế nữa',
+ 'tuy nhiên',
+ 'từ đó',
+ 'qua đó',
+ 'đồng thời',
+ 'bên cạnh việc',
+ 'có thể thấy',
 ];
 
 const HUMAN_VOICE_PHRASES=[
@@ -74,6 +132,15 @@ const HUMAN_COLLOQUIAL_PHRASES=[
  'hơi bị',
  'mình thấy',
  'cũng có chút',
+];
+
+const CRITERIA_KEYS=[
+ 'prosePolish',
+ 'structureFormula',
+ 'aiLexicon',
+ 'rhythmUniformity',
+ 'lackOfPersonalVoice',
+ 'llmSelfMatch',
 ];
 
 function escapeRegex(s){
@@ -132,7 +199,39 @@ function cleanTextList(list,maxItems,maxLen=220){
  return out;
 }
 
-export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
+function sanitizeTelemetry(rawTelemetry){
+ if(!rawTelemetry||typeof rawTelemetry!=='object'||Array.isArray(rawTelemetry))return null;
+ const nonNegInt=v=>{
+  const n=Number(v);
+  return Number.isFinite(n)&&n>0?Math.min(1000000,Math.round(n)):0;
+ };
+ const pastedEvents=nonNegInt(rawTelemetry.pastedEvents);
+ const pastedChars=nonNegInt(rawTelemetry.pastedChars);
+ const maxBurstChars=nonNegInt(rawTelemetry.maxBurstChars);
+ const editCount=nonNegInt(rawTelemetry.editCount);
+ const activeSeconds=nonNegInt(rawTelemetry.activeSeconds);
+ if(pastedEvents===0&&pastedChars===0&&maxBurstChars===0&&editCount===0&&activeSeconds===0){
+  return null;
+ }
+ return {pastedEvents,pastedChars,maxBurstChars,editCount,activeSeconds};
+}
+
+function normalizeCriteria(rawCriteria){
+ if(!rawCriteria||typeof rawCriteria!=='object'||Array.isArray(rawCriteria))return null;
+ const out={};
+ let count=0;
+ for(const key of CRITERIA_KEYS){
+  const raw=rawCriteria[key];
+  const n=(typeof raw==='number'||(typeof raw==='string'&&raw.trim()!==''))?Number(raw):NaN;
+  if(Number.isFinite(n)){
+   out[key]=clamp(Math.round(n),0,100);
+   count++;
+  }
+ }
+ return count===CRITERIA_KEYS.length?out:null;
+}
+
+export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,telemetry=null}={}){
  const raw=String(studentAnswer??'').replace(/\r\n/g,'\n').trim();
  const words=raw?raw.split(/\s+/).filter(Boolean):[];
  const wordCount=words.length;
@@ -193,7 +292,7 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
  if(emDashCount>=3)formattingScore+=10;
  formattingScore=clamp(formattingScore,0,42);
 
- // 2. Vietnamese LLM cliché lexicon & symmetry
+ // 2. Vietnamese LLM cliché lexicon & clean-prose signals
  const lower=raw.toLowerCase();
  const tier1Matches=findMatchedPhrases(lower,TIER1_AI_CLICHES);
  const tier2Info=countPhraseOccurrences(lower,TIER2_DISCOURSE_TRANSITIONS);
@@ -202,36 +301,70 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
   +(raw.match(/vừa[^.!?\n]{2,50}vừa/gi)??[]).length;
  const aiPhraseCount=tier1Matches.length+tier2Info.total;
 
- let clichéScore=clamp(tier1Matches.length*10,0,34);
- if(tier2Info.total>=3&&tier2DensityPer100>=4.5){
-  clichéScore+=24;
- }else if(tier2Info.total>=2&&tier2DensityPer100>=3.2){
+ const rhetoricalQaCount=(raw.match(/phải chăng[^?\n]{4,100}\?|\bvậy\b[^?\n]{4,80}\?/gi)??[]).length;
+ const commaCount=(raw.match(/,/g)??[]).length;
+ const commaPerSentence=Number((commaCount/Math.max(sentenceCount,1)).toFixed(2));
+ const hasMicroImperfection=/[a-zà-ỹ][,;][a-zà-ỹ]/i.test(raw)||/\.{3}/.test(raw);
+ const exclamationCount=(raw.match(/!/g)??[]).length;
+
+ const openSlice=lower.slice(0,160);
+ const closeSlice=lower.slice(Math.max(0,lower.length-220));
+ const openingMatch=/(?:trong văn học|tác phẩm|đoạn thơ|đoạn trích|nhắc đến|bài thơ[^.\n]{0,60}là một|đã khắc họa)/.test(openSlice);
+ const closingMatch=/(?:tóm lại|qua đó|có thể nói|có thể khẳng định|tất cả đã|chính vì vậy|để lại dấu ấn|mãi mãi)/.test(closeSlice);
+ const openingClosingSymmetry=wordCount>=80&&openingMatch&&closingMatch;
+
+ // 3. Human counter-signals
+ const voiceMatches=findMatchedPhrases(lower,HUMAN_VOICE_PHRASES);
+ const colloquialMatches=findMatchedPhrases(lower,HUMAN_COLLOQUIAL_PHRASES);
+ const hasHighBurstiness=sentenceLengthCV!==null&&sentenceLengthCV>=0.45&&sentenceCount>=4;
+
+ const allCleanStarts=sentenceCount>=4&&meaningfulSentences.every(s=>/^["“'(\[]?[A-ZÀ-Ỹ0-9]/.test(s));
+ const noPersonalOrColloquial=voiceMatches.length===0&&colloquialMatches.length===0;
+ const zeroErrorPolish=wordCount>=80
+  &&!hasMicroImperfection
+  &&sentenceCount>=4
+  &&commaPerSentence>=0.9
+  &&allCleanStarts
+  &&(aiPhraseCount>=2||(noPersonalOrColloquial&&exclamationCount===0));
+
+ const cleanTelemetry=sanitizeTelemetry(telemetry);
+ const pastedRatio=cleanTelemetry&&raw.length>0
+  ?clamp(cleanTelemetry.pastedChars/raw.length,0,1)
+  :0;
+ const strongPasteDetected=Boolean(
+  cleanTelemetry&&((pastedRatio>=0.50&&wordCount>=40)||cleanTelemetry.maxBurstChars>=180),
+ );
+
+ let clichéScore=clamp(tier1Matches.length*9,0,42);
+ if(tier2Info.total>=3&&tier2DensityPer100>=4.0){
+  clichéScore+=22;
+ }else if(tier2Info.total>=2&&tier2DensityPer100>=2.6){
   clichéScore+=16;
  }else if(tier2Info.total>=3){
   clichéScore+=12;
  }else if(tier2Info.total===2){
   clichéScore+=6;
  }
- if(parallelismCount>=2&&wordCount<250){
-  clichéScore+=10;
+ if(parallelismCount>=2&&wordCount<280){
+  clichéScore+=12;
+ }else if(parallelismCount===1&&wordCount<120){
+  clichéScore+=5;
  }
+ if(zeroErrorPolish)clichéScore+=14;
+ if(openingClosingSymmetry)clichéScore+=10;
+ if(rhetoricalQaCount>=1)clichéScore+=8;
+ if(strongPasteDetected)clichéScore+=28;
 
- // 3. Burstiness & structural symmetry
+ // 4. Burstiness & structural symmetry
  let rhythmScore=0;
  if(sentenceCount>=4&&sentenceLengthCV!==null){
-  if(sentenceLengthCV<0.22)rhythmScore+=18;
-  else if(sentenceLengthCV<0.28)rhythmScore+=14;
-  else if(sentenceLengthCV<0.35)rhythmScore+=8;
+  if(sentenceLengthCV<0.24)rhythmScore+=16;
+  else if(sentenceLengthCV<0.32)rhythmScore+=12;
+  else if(sentenceLengthCV<0.40)rhythmScore+=6;
  }
- if(paragraphCount>=3&&paragraphBalanceCV!==null&&paragraphBalanceCV<0.22){
+ if(paragraphCount>=3&&paragraphBalanceCV!==null&&paragraphBalanceCV<0.24){
   rhythmScore+=10;
  }
-
- // 4. Human counter-signals
- const voiceMatches=findMatchedPhrases(lower,HUMAN_VOICE_PHRASES);
- const colloquialMatches=findMatchedPhrases(lower,HUMAN_COLLOQUIAL_PHRASES);
- const hasHighBurstiness=sentenceLengthCV!==null&&sentenceLengthCV>=0.45&&sentenceCount>=4;
- const hasMicroImperfection=/[a-zà-ỹ][,;][a-zà-ỹ]/i.test(raw)||/\.{3}/.test(raw);
 
  const humanSignals=[];
  if(voiceMatches.length>0){
@@ -248,27 +381,32 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
  }
 
  let humanDeduction=0;
- if(voiceMatches.length>0)humanDeduction+=8;
- if(hasHighBurstiness)humanDeduction+=8;
- if(colloquialMatches.length>0||hasMicroImperfection)humanDeduction+=6;
- humanDeduction=clamp(humanDeduction,0,20);
- if(hasFormattingResidue){
-  humanDeduction=Math.round(humanDeduction*0.5);
+ if(!strongPasteDetected&&!hasFormattingResidue){
+  if(voiceMatches.length>0)humanDeduction+=8;
+  if(hasHighBurstiness)humanDeduction+=8;
+  if(colloquialMatches.length>0||hasMicroImperfection)humanDeduction+=6;
+  humanDeduction=clamp(humanDeduction,0,20);
+  if(tier1Matches.length>=2||zeroErrorPolish){
+   humanDeduction=Math.round(humanDeduction*0.5);
+  }
  }
 
  let stylometryPercent=clamp(Math.round(10+formattingScore+clichéScore+rhythmScore-humanDeduction),0,100);
- if(wordCount<45&&!hasFormattingResidue&&(tier1Matches.length+tier2Info.total)<3){
+ if(wordCount<45&&!hasFormattingResidue&&!strongPasteDetected&&(tier1Matches.length+tier2Info.total)<3){
   stylometryPercent=Math.min(stylometryPercent,48);
  }
 
  let confidence='Cao';
  if(wordCount<45){
-  confidence=hasFormattingResidue&&wordCount>=25?'Trung bình':'Thấp';
- }else if(wordCount<120){
+  confidence=(hasFormattingResidue||strongPasteDetected)&&wordCount>=20?'Trung bình':'Thấp';
+ }else if(wordCount<120&&!strongPasteDetected&&!hasFormattingResidue){
   confidence='Trung bình';
  }
 
  const aiSignals=[];
+ if(strongPasteDetected&&cleanTelemetry){
+  aiSignals.push(`Phát hiện dán trực tiếp ${cleanTelemetry.maxBurstChars} ký tự (~${Math.round(pastedRatio*100)}% bài làm) trong 1 thao tác`);
+ }
  if(hasFormattingResidue){
   const parts=[];
   if(boldMarkdown>0)parts.push(`${boldMarkdown} cụm **in đậm** Markdown`);
@@ -281,12 +419,18 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
  if(tier1Matches.length>0){
   aiSignals.push(`Lặp cụm sáo ngữ AI thường gặp: "${tier1Matches.slice(0,2).join('", "')}"`);
  }
- if(tier2Info.total>=2&&(tier2DensityPer100>=3.0||tier2Info.total>=3)){
+ if(tier2Info.total>=2&&(tier2DensityPer100>=2.6||tier2Info.total>=3)){
   aiSignals.push(`Mật độ từ nối chuyển đoạn công thức cao ("${tier2Info.matched.slice(0,3).join('", "')}")`);
  }
- if(sentenceCount>=4&&sentenceLengthCV!==null&&sentenceLengthCV<0.30){
+ if(zeroErrorPolish&&aiSignals.length<4){
+  aiSignals.push(`Văn phong trau chuốt đồng nhất không tì vết, dấu câu dày (${commaPerSentence} dấu phẩy/câu)`);
+ }
+ if(openingClosingSymmetry&&aiSignals.length<4){
+  aiSignals.push('Cấu trúc mở – kết khuôn mẫu khép kín điển hình của văn bản AI');
+ }
+ if(sentenceCount>=4&&sentenceLengthCV!==null&&sentenceLengthCV<0.32&&aiSignals.length<4){
   aiSignals.push(`Độ dài các câu đồng đều bất thường (CV=${sentenceLengthCV.toFixed(2)})`);
- }else if(paragraphCount>=3&&paragraphBalanceCV!==null&&paragraphBalanceCV<0.22){
+ }else if(paragraphCount>=3&&paragraphBalanceCV!==null&&paragraphBalanceCV<0.24&&aiSignals.length<4){
   aiSignals.push(`Các đoạn văn cân đối máy móc theo khuôn mẫu (CV đoạn=${paragraphBalanceCV.toFixed(2)})`);
  }
  if(parallelismCount>=2&&aiSignals.length<4){
@@ -300,6 +444,10 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
   avgSentenceWords,
   sentenceLengthCV,
   paragraphBalanceCV,
+  commaPerSentence,
+  zeroErrorPolish,
+  openingClosingSymmetry,
+  rhetoricalQaCount,
   boldMarkdown,
   markdownHeading,
   bulletList,
@@ -314,6 +462,9 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0}={}){
   tier2DensityPer100:Number(tier2DensityPer100.toFixed(2)),
   parallelismCount,
   aiPhraseCount,
+  telemetry:cleanTelemetry,
+  pastedRatio:Number(pastedRatio.toFixed(2)),
+  strongPasteDetected,
   stylometryPercent,
   confidence,
   aiSignals:aiSignals.slice(0,4),
@@ -333,24 +484,33 @@ export function formatStylometryPromptBlock(analysis){
  if(analysis.emDashCount>0)formatParts.push(`dấu — x${analysis.emDashCount}`);
  const formatLine=analysis.hasFormattingResidue
   ?`CÓ dấu vết Markdown/sao chép AI (${formatParts.join(', ')})`
-  :(formatParts.length?`ít/không rõ (${formatParts.join(', ')})`:'Không có');
+  :(formatParts.length?`ít/không rõ (${formatParts.join(', ')})`:'Không có (lưu ý: AI viết văn xuôi sạch thường KHÔNG có Markdown)');
  const clichéLine=analysis.tier1Matches.length||analysis.tier2Matches.length
   ?[
-   analysis.tier1Matches.length?`Cụm AI mạnh (${analysis.tier1Matches.length}): "${analysis.tier1Matches.slice(0,4).join('", "')}"`:'',
-   analysis.tier2Matches.length?`Từ nối công thức (${analysis.tier2Total} lượt, ${analysis.tier2DensityPer100}/100 từ): "${analysis.tier2Matches.slice(0,4).join('", "')}"`:'',
+   analysis.tier1Matches.length?`Cụm AI (${analysis.tier1Matches.length}): "${analysis.tier1Matches.slice(0,5).join('", "')}"`:'',
+   analysis.tier2Matches.length?`Từ nối công thức (${analysis.tier2Total} lượt, ${analysis.tier2DensityPer100}/100 từ): "${analysis.tier2Matches.slice(0,5).join('", "')}"`:'',
   ].filter(Boolean).join(' | ')
-  :'Không phát hiện cụm sáo ngữ AI điển hình';
+  :'Chưa khớp cụm từ điển cố định';
+ const polishParts=[];
+ if(analysis.zeroErrorPolish)polishParts.push('trau chuốt đồng nhất không lỗi chính tả');
+ if(analysis.openingClosingSymmetry)polishParts.push('mở–kết khuôn mẫu');
+ if(analysis.rhetoricalQaCount>0)polishParts.push(`${analysis.rhetoricalQaCount} câu hỏi tu từ kiểu AI`);
+ const polishLine=polishParts.length?polishParts.join(', '):'Bình thường';
  const humanLine=analysis.humanSignals.length
   ?analysis.humanSignals.join('; ')
   :'Chưa rõ dấu hiệu tự thuật/cảm xúc cá nhân';
+ const pasteLine=analysis.telemetry&&analysis.telemetry.pastedEvents>0
+  ?`Dán trực tiếp ${analysis.telemetry.pastedEvents} lần, tổng ${analysis.telemetry.pastedChars} ký tự (~${Math.round(analysis.pastedRatio*100)}% bài làm), đoạn dán lớn nhất ${analysis.telemetry.maxBurstChars} ký tự`
+  :'Không ghi nhận thao tác dán khối lớn trong trình soạn thảo';
 
  return '--- CHỈ SỐ VĂN PHONG ĐỊNH LƯỢNG (HỆ THỐNG ĐO TỰ ĐỘNG) ---\n'
-  +`- Quy mô bài viết: ${analysis.wordCount} từ, ${analysis.sentenceCount} câu (trung bình ${analysis.avgSentenceWords} từ/câu), ${analysis.paragraphCount} đoạn.\n`
-  +`- Biến thiên độ dài câu (CV): ${cvText} (CV < 0.28: đều kiểu máy; CV >= 0.45: nhịp tự nhiên).\n`
+  +`- Quy mô bài viết: ${analysis.wordCount} từ, ${analysis.sentenceCount} câu (TB ${analysis.avgSentenceWords} từ/câu, ${analysis.commaPerSentence} dấu phẩy/câu), ${analysis.paragraphCount} đoạn.\n`
+  +`- Biến thiên độ dài câu (CV): ${cvText} (CV < 0.32: đều kiểu AI; CV >= 0.45: nhịp tự nhiên).\n`
   +`- Định dạng Markdown / dấu —: ${formatLine}.\n`
   +`- Cụm từ rập khuôn: ${clichéLine}.\n`
+  +`- Độ trau chuốt & bố cục: ${polishLine}.\n`
+  +`- Tín hiệu soạn thảo trong phòng: ${pasteLine}.\n`
   +`- Dấu hiệu tự nhiên của học sinh: ${humanLine}.\n`
-  +`- Điểm định lượng sơ bộ: ${analysis.stylometryPercent}% (độ tin cậy thống kê: ${analysis.confidence}).\n`
   +`- Cảnh báo chuyển tab trong phòng: ${analysis.violationsCount} lần (LƯU Ý: chuyển tab chỉ là bối cảnh tham khảo, TUYỆT ĐỐI không dùng riêng việc chuyển tab để kết luận là AI).\n`
   +'--- HẾT CHỈ SỐ ĐỊNH LƯỢNG ---';
 }
@@ -362,28 +522,51 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  const llmPercent=clamp(Math.round(rawPct),0,100);
  if(!analysis)return llmEstimate;
 
- let calibrated;
- if(analysis.wordCount<45){
-  if(!analysis.hasFormattingResidue&&analysis.aiPhraseCount<2){
-   calibrated=Math.round(llmPercent*0.72+analysis.stylometryPercent*0.28);
-   calibrated=Math.min(calibrated,55);
-  }else{
-   calibrated=Math.round(llmPercent*0.78+analysis.stylometryPercent*0.22);
-  }
- }else{
-  calibrated=Math.round(llmPercent*0.72+analysis.stylometryPercent*0.28);
+ const criteria=normalizeCriteria(llmEstimate.criteria);
+ let criteriaPercent=null;
+ if(criteria){
+  criteriaPercent=Math.round(
+   criteria.llmSelfMatch*0.30
+   +criteria.aiLexicon*0.20
+   +criteria.structureFormula*0.18
+   +criteria.prosePolish*0.14
+   +criteria.lackOfPersonalVoice*0.10
+   +criteria.rhythmUniformity*0.08,
+  );
  }
 
+ const semanticPercent=criteriaPercent!==null
+  ?Math.max(llmPercent,Math.round(llmPercent*0.35+criteriaPercent*0.65))
+  :llmPercent;
+
+ let calibrated=semanticPercent;
+ if(analysis.stylometryPercent>calibrated){
+  calibrated=Math.round(calibrated*0.65+analysis.stylometryPercent*0.35);
+ }
+ if(analysis.stylometryPercent>=70){
+  calibrated=Math.max(calibrated,Math.round(analysis.stylometryPercent*0.90));
+ }
  if(analysis.formattingHitCount>=2){
-  calibrated=Math.max(calibrated,62);
+  calibrated=Math.max(calibrated,72);
+ }
+ if(analysis.strongPasteDetected){
+  calibrated=Math.max(
+   calibrated,
+   semanticPercent>=45||analysis.stylometryPercent>=45?82:70,
+  );
+ }
+
+ if(analysis.wordCount<45&&!analysis.hasFormattingResidue&&!analysis.strongPasteDetected&&analysis.aiPhraseCount<2){
+  calibrated=Math.min(calibrated,55);
  }
 
  if(!analysis.hasFormattingResidue
+  &&!analysis.strongPasteDetected
   &&analysis.tier1Matches.length===0
   &&analysis.humanSignals.length>=2
   &&analysis.stylometryPercent<=25
-  &&llmPercent<=60){
-  calibrated=Math.min(calibrated,35);
+  &&semanticPercent<=55){
+  calibrated=Math.min(calibrated,30);
  }
 
  const percent=clamp(Math.round(calibrated),0,100);
@@ -393,7 +576,9 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  const llmConf=['Thấp','Trung bình','Cao'].includes(llmEstimate.confidence)
   ?llmEstimate.confidence
   :'';
- if(analysis.wordCount<45&&!analysis.hasFormattingResidue){
+ if(analysis.strongPasteDetected&&analysis.wordCount>=20){
+  confidence='Cao';
+ }else if(analysis.wordCount<45&&!analysis.hasFormattingResidue){
   confidence='Thấp';
  }else if(analysis.wordCount<45&&analysis.hasFormattingResidue){
   confidence=llmConf==='Thấp'?'Thấp':'Trung bình';
@@ -402,6 +587,7 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  }
 
  const mergedSignals=cleanTextList([
+  ...(analysis.strongPasteDetected&&analysis.aiSignals.length?[analysis.aiSignals[0]]:[]),
   ...(Array.isArray(llmEstimate.signals)?llmEstimate.signals:[]),
   ...(analysis.aiSignals??[]),
  ],4,220);
@@ -414,12 +600,12 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  let note=typeof llmEstimate.note==='string'&&llmEstimate.note.trim()
   ?llmEstimate.note.trim().slice(0,280).trim()
   :DEFAULT_AI_ESTIMATE_NOTE;
- if(analysis.wordCount<45&&!note.toLowerCase().includes('ngắn')){
+ if(analysis.wordCount<45&&!analysis.strongPasteDetected&&!note.toLowerCase().includes('ngắn')){
   const suffix=' Bài viết ngắn (<45 từ) nên độ tin cậy ước lượng thấp hơn.';
   note=(note.length+suffix.length<=280)?`${note}${suffix}`:note;
  }
 
- return {
+ const out={
   percent,
   level,
   confidence,
@@ -434,7 +620,11 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
    aiPhraseCount:analysis.aiPhraseCount,
    hasFormattingResidue:analysis.hasFormattingResidue,
    stylometryPercent:analysis.stylometryPercent,
+   pastedRatio:analysis.telemetry?analysis.pastedRatio:null,
+   maxBurstChars:analysis.telemetry?.maxBurstChars??0,
   },
   note,
  };
+ if(criteria)out.criteria=criteria;
+ return out;
 }

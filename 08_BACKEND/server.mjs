@@ -1090,8 +1090,24 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       }
      }
      const mcqs=quiz.filter(q=>qType(q)==='mcq');
+     const rawTelemetry=body.essayTelemetry&&typeof body.essayTelemetry==='object'&&!Array.isArray(body.essayTelemetry)?body.essayTelemetry:{};
+     const nextEssayTelemetry={};
+     const cleanNum=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.min(1000000,Math.round(n)):0;};
+     for(const q of quiz){
+      if(qType(q)!=='essay')continue;
+      const entry=rawTelemetry[q.id];
+      if(!entry||typeof entry!=='object'||Array.isArray(entry))continue;
+      nextEssayTelemetry[q.id]={
+       pastedEvents:cleanNum(entry.pastedEvents),
+       pastedChars:cleanNum(entry.pastedChars),
+       maxBurstChars:cleanNum(entry.maxBurstChars),
+       editCount:cleanNum(entry.editCount),
+       activeSeconds:cleanNum(entry.activeSeconds),
+      };
+     }
      member.answers=nextAnswers;
      member.essays=nextEssays;
+     member.essayTelemetry=nextEssayTelemetry;
      member.autoSubmitted=isAuto;
      member.score=mcqs.length?mcqs.filter(q=>q.answer===member.answers[q.id]).length:null;
      member.submittedAt=Date.now();
@@ -1162,15 +1178,16 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const workAuthor=work?work.author:'Ngữ liệu giáo viên';
      const studentLabel=student.className?`${student.name} (${student.className})`:student.name;
      const violationsCount=(student.violations??[]).length;
+     const telemetry=student.essayTelemetry?.[q.id]??null;
      const tracked=await runTrackedAi({account:{id:member.id,name:member.name,email:`Phòng ${room.code}`},feature:'essay_review',s,config,workId:room.workId||'custom',workTitle:`${workTitle} · ${student.name}`,promptChars:studentAnswer.length},async()=>{
       let reviewObj;
       let replyChars=0;
       if(config.provider==='gemini'){
-       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,fetchImpl});
+       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,telemetry,fetchImpl});
        replyChars=JSON.stringify(reviewObj).length;
       }else{
        const instructions=buildEssayReviewInstructions(s.customSystemHint);
-       const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount});
+       const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount,telemetry});
        const stylometryBlock=formatStylometryPromptBlock(stylometry);
        const userPrompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${q.question}\n`
         +(q.rubric?`Gợi ý / tiêu chí chấm của giáo viên: ${q.rubric}\n`:'')

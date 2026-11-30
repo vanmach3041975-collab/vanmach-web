@@ -528,6 +528,18 @@ export function normalizeEssayReviewResult(raw){
      aiEstimate.humanSignals=humanSignals;
     }
    }
+   if(est.criteria&&typeof est.criteria==='object'&&!Array.isArray(est.criteria)){
+    const cKeys=['prosePolish','structureFormula','aiLexicon','rhythmUniformity','lackOfPersonalVoice','llmSelfMatch'];
+    const cOut={};
+    for(const k of cKeys){
+     const rawC=est.criteria[k];
+     const nC=(typeof rawC==='number'||(typeof rawC==='string'&&rawC.trim()!==''))?Number(rawC):NaN;
+     if(Number.isFinite(nC))cOut[k]=Math.max(0,Math.min(100,Math.round(nC)));
+    }
+    if(Object.keys(cOut).length===cKeys.length){
+     aiEstimate.criteria=cOut;
+    }
+   }
   }
  }
  return {text,aiEstimate};
@@ -541,14 +553,20 @@ export function buildEssayReviewInstructions(extraHint=''){
   +'1. Điểm nổi bật\n'
   +'2. Điểm cần bổ sung / chỉnh sửa\n'
   +'3. Gợi ý mức đánh giá tham khảo (nhắc rõ đây chỉ là gợi ý tham khảo, giáo viên là người đánh giá cuối cùng).\n'
-  +'Phần `aiEstimate` phải đối chiếu cả nội dung bài viết lẫn khối `--- CHỈ SỐ VĂN PHONG ĐỊNH LƯỢNG ---` (nếu có), phân tích chuẩn xác theo 4 mức văn phong tiếng Việt THPT:\n'
-  +'- 0..25 ("Thấp"): Diễn đạt tự nhiên của học sinh, có giọng kể/cảm nhận riêng, nhịp điệu câu đa dạng hoặc có sai sót chính tả/ngắt câu nhỏ; KHÔNG đánh nhầm học sinh giỏi dùng thuật ngữ văn học chuẩn mực (ví dụ: bút pháp lãng mạn, hiện thực phê phán, nghệ thuật miêu tả tâm lý) là AI.\n'
-  +'- 26..55 ("Trung bình"): Có một vài chỗ diễn đạt khá trơn tru/công thức nhưng vẫn có trải nghiệm cá nhân hoặc có thể chỉ do học sinh viết theo dàn ý văn mẫu ôn thi.\n'
-  +'- 56..79 ("Cao"): Nhiều đoạn cân đối bất thường, nhịp điệu câu quá đồng đều, lạm dụng sáo ngữ AI ("không chỉ dừng lại ở", "một cách sâu sắc và tinh tế", "góp phần làm nổi bật", "trong kho tàng văn học"...) và thiếu rung cảm cá nhân.\n'
-  +'- 80..100 ("Rất cao"): Văn phong rập khuôn rõ rệt từ đầu đến cuối, cấu trúc liệt kê công thức 3-5 ý, từ nối rập khuôn, còn dấu vết định dạng Markdown (**in đậm**, tiêu đề #, gạch đầu dòng, dấu —), thiếu trải nghiệm/liên hệ cá nhân tự nhiên so với văn phong học sinh THPT.\n'
-  +'Quy tắc chống đánh oan & nêu dẫn chứng: Không bao giờ khẳng định chắc chắn 100%; nếu bài viết quá ngắn (<45 từ) không có Markdown/sáo ngữ đặc trưng thì giữ `confidence: "Thấp"` và tránh đẩy `percent` lên quá cao; mỗi mục trong `signals` phải trích dẫn ngắn gọn cụm từ cụ thể ngay trong bài viết để chứng minh.\n'
+  +'Phần `aiEstimate` phải đối chiếu cả nội dung bài viết lẫn khối `--- CHỈ SỐ VĂN PHONG ĐỊNH LƯỢNG ---` (nếu có). '
+  +'CHÚ Ý ĐẶC BIỆT: Các bài văn 100% do ChatGPT/Gemini/Claude viết thường là VĂN XUÔI SẠCH — KHÔNG có dấu Markdown (**in đậm**, #, gạch đầu dòng) và thậm chí có thể chèn câu xưng "theo em", "em thấy", "em cảm nhận" ở đầu đoạn. '
+  +'TUYỆT ĐỐI KHÔNG cho điểm lưng chừng 30%–48% khi bài viết trơn tru, mượt mà toàn diện kiểu AI; hãy tự hỏi: "Nếu chính mình (AI) được yêu cầu viết bài văn cho đề này, đoạn văn phong/từ vựng/bố cục này giống tới mức nào?" (`llmSelfMatch`).\n'
+  +'Hãy chấm 6 trục `criteria` (mỗi trục 0..100):\n'
+  +'- `prosePolish`: Độ trau chuốt mượt mà đều tay toàn bài, hầu như không vấp ngữ pháp hay ngắt nhịp vụng.\n'
+  +'- `structureFormula`: Mức độ mở–thân–kết khép kín, phân tách ý cân đối công thức 2-4 luận điểm rõ rệt.\n'
+  +'- `aiLexicon`: Tần suất sáo ngữ/cụm văn học AI ("tác giả đã khéo léo", "không chỉ dừng lại ở", "sự kết hợp hài hòa", "khắc họa rõ nét", "mang đến cho người đọc", "dư âm sâu lắng", "tóm lại có thể khẳng định"...).\n'
+  +'- `rhythmUniformity`: Đánh giá nhịp điệu câu quá đồng đều, song hành đối xứng liên tục.\n'
+  +'- `lackOfPersonalVoice`: Thiếu trải nghiệm thật, thiếu giọng văn mộc mạc hoặc vấp tự nhiên của học sinh THPT (ngay cả khi có từ "theo em" nhưng ý vẫn tổng kết chung chung).\n'
+  +'- `llmSelfMatch`: Mức độ tương đồng tổng thể nếu so với bài văn mẫu do LLM tạo sinh cho cùng đề bài.\n'
+  +'Ngưỡng `percent` & `level`: 0..25 "Thấp" (viết tự nhiên có dấu ấn riêng thật; không đánh nhầm HSG dùng thuật ngữ văn học chuẩn mực), 26..55 "Trung bình" (lẫn văn mẫu/chỉnh sửa nhẹ), 56..79 "Cao" (rõ nét văn phong AI văn xuôi sạch hoặc có dán khối lớn), 80..100 "Rất cao" (trơn tru toàn diện kiểu AI, hội tụ nhiều trục >=75 hoặc dán trực tiếp từ AI).\n'
+  +'Quy tắc chống đánh oan & nêu dẫn chứng: Không bao giờ khẳng định chắc chắn 100%; nếu bài viết quá ngắn (<45 từ) không có Markdown/dán bài/sáo ngữ đặc trưng thì giữ `confidence: "Thấp"` và tránh đẩy `percent` lên quá cao; mỗi mục trong `signals` phải trích dẫn ngắn gọn cụm từ cụ thể ngay trong bài viết để chứng minh.\n'
   +'Trả về DUY NHẤT JSON hợp lệ đúng schema: '
-  +'{ "reviewText": "1. Điểm nổi bật...\\n2. Điểm cần bổ sung / chỉnh sửa...\\n3. Gợi ý mức đánh giá tham khảo...", "aiEstimate": { "percent": 0, "level": "Thấp|Trung bình|Cao|Rất cao", "confidence": "Thấp|Trung bình|Cao", "signals": ["..."], "humanSignals": ["..."], "note": "..." } } '
+  +'{ "reviewText": "1. Điểm nổi bật...\\n2. Điểm cần bổ sung / chỉnh sửa...\\n3. Gợi ý mức đánh giá tham khảo...", "aiEstimate": { "percent": 0, "level": "Thấp|Trung bình|Cao|Rất cao", "confidence": "Thấp|Trung bình|Cao", "criteria": { "prosePolish": 0, "structureFormula": 0, "aiLexicon": 0, "rhythmUniformity": 0, "lackOfPersonalVoice": 0, "llmSelfMatch": 0 }, "signals": ["..."], "humanSignals": ["..."], "note": "..." } } '
   +'(trong đó `percent` là số nguyên 0..100; `level` theo ngưỡng: <=25 "Thấp", 26..55 "Trung bình", 56..79 "Cao", >=80 "Rất cao"; `confidence` là "Thấp", "Trung bình" hoặc "Cao"; `signals` gồm tối đa 4 nhận xét ngắn gọn nêu dấu hiệu AI có trích dẫn cụ thể; `humanSignals` gồm tối đa 2 dấu hiệu viết tự nhiên của con người nếu có; `note` nhắc rõ đây chỉ là ước lượng tham khảo).'
   +(cleanHint?`\nChỉ dẫn quản trị bổ sung: ${cleanHint}`:'');
 }
@@ -564,10 +582,11 @@ export async function callGeminiEssayReview({
  studentName='',
  extraHint='',
  violationsCount=0,
+ telemetry=null,
  fetchImpl=fetch,
 }){
  const instructions=buildEssayReviewInstructions(extraHint);
- const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount});
+ const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount,telemetry});
  const stylometryBlock=formatStylometryPromptBlock(stylometry);
 
  const prompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${question}\n`
@@ -588,6 +607,17 @@ export async function callGeminiEssayReview({
      percent:{type:'INTEGER'},
      level:{type:'STRING'},
      confidence:{type:'STRING'},
+     criteria:{
+      type:'OBJECT',
+      properties:{
+       prosePolish:{type:'INTEGER'},
+       structureFormula:{type:'INTEGER'},
+       aiLexicon:{type:'INTEGER'},
+       rhythmUniformity:{type:'INTEGER'},
+       lackOfPersonalVoice:{type:'INTEGER'},
+       llmSelfMatch:{type:'INTEGER'},
+      },
+     },
      signals:{type:'ARRAY',items:{type:'STRING'}},
      humanSignals:{type:'ARRAY',items:{type:'STRING'}},
      note:{type:'STRING'},
