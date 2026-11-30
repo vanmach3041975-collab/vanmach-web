@@ -15,6 +15,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Văn Mạch">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" sizes="512x512" href="icons/Icon-512.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
@@ -105,6 +107,38 @@
           });
         }).catch(function () {});
       }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('pwa-sw.js').catch(function () {});
+      }
+      window.__vanmachInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__vanmachInstallPrompt = e;
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__vanmachInstallPrompt = null;
+      });
+      window.__vanmachCanInstallPwa = function () {
+        return !!window.__vanmachInstallPrompt;
+      };
+      window.__vanmachPromptInstallPwa = function () {
+        var evt = window.__vanmachInstallPrompt;
+        if (!evt) return Promise.resolve('unavailable');
+        try {
+          evt.prompt();
+          return evt.userChoice
+            .then(function (res) {
+              window.__vanmachInstallPrompt = null;
+              return res && res.outcome ? res.outcome : 'dismissed';
+            })
+            .catch(function () {
+              window.__vanmachInstallPrompt = null;
+              return 'unavailable';
+            });
+        } catch (_) {
+          return Promise.resolve('unavailable');
+        }
+      };
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>

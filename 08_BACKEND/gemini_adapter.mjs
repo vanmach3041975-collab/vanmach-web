@@ -1,4 +1,15 @@
 import {extractWordText} from './docx_text.mjs';
+import {
+ analyzeVietnameseAiStyle,
+ calibrateAiStyleEstimate,
+ formatStylometryPromptBlock,
+} from './ai_style_detector.mjs';
+
+export {
+ analyzeVietnameseAiStyle,
+ calibrateAiStyleEstimate,
+ formatStylometryPromptBlock,
+};
 
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 
@@ -504,6 +515,19 @@ export function normalizeEssayReviewResult(raw){
    const rawNote=typeof est.note==='string'?est.note.trim().slice(0,280).trim():'';
    const note=rawNote||DEFAULT_AI_ESTIMATE_NOTE;
    aiEstimate={percent,level,signals,note};
+   const rawConfidence=typeof est.confidence==='string'?est.confidence.trim():'';
+   if(['Thấp','Trung bình','Cao'].includes(rawConfidence)){
+    aiEstimate.confidence=rawConfidence;
+   }
+   if(Array.isArray(est.humanSignals)&&est.humanSignals.length){
+    const humanSignals=est.humanSignals
+     .map(s=>(typeof s==='string'||typeof s==='number')?String(s).trim().slice(0,220).trim():'')
+     .filter(Boolean)
+     .slice(0,2);
+    if(humanSignals.length){
+     aiEstimate.humanSignals=humanSignals;
+    }
+   }
   }
  }
  return {text,aiEstimate};
@@ -517,10 +541,15 @@ export function buildEssayReviewInstructions(extraHint=''){
   +'1. Điểm nổi bật\n'
   +'2. Điểm cần bổ sung / chỉnh sửa\n'
   +'3. Gợi ý mức đánh giá tham khảo (nhắc rõ đây chỉ là gợi ý tham khảo, giáo viên là người đánh giá cuối cùng).\n'
-  +'Phần `aiEstimate` phân tích cụ thể các tín hiệu văn phong tiếng Việt (nhịp điệu câu quá đồng đều, cấu trúc liệt kê công thức 3-5 ý, từ nối rập khuôn, thiếu trải nghiệm/liên hệ cá nhân tự nhiên so với văn phong học sinh THPT) và tuyệt đối không bao giờ khẳng định chắc chắn 100%. '
+  +'Phần `aiEstimate` phải đối chiếu cả nội dung bài viết lẫn khối `--- CHỈ SỐ VĂN PHONG ĐỊNH LƯỢNG ---` (nếu có), phân tích chuẩn xác theo 4 mức văn phong tiếng Việt THPT:\n'
+  +'- 0..25 ("Thấp"): Diễn đạt tự nhiên của học sinh, có giọng kể/cảm nhận riêng, nhịp điệu câu đa dạng hoặc có sai sót chính tả/ngắt câu nhỏ; KHÔNG đánh nhầm học sinh giỏi dùng thuật ngữ văn học chuẩn mực (ví dụ: bút pháp lãng mạn, hiện thực phê phán, nghệ thuật miêu tả tâm lý) là AI.\n'
+  +'- 26..55 ("Trung bình"): Có một vài chỗ diễn đạt khá trơn tru/công thức nhưng vẫn có trải nghiệm cá nhân hoặc có thể chỉ do học sinh viết theo dàn ý văn mẫu ôn thi.\n'
+  +'- 56..79 ("Cao"): Nhiều đoạn cân đối bất thường, nhịp điệu câu quá đồng đều, lạm dụng sáo ngữ AI ("không chỉ dừng lại ở", "một cách sâu sắc và tinh tế", "góp phần làm nổi bật", "trong kho tàng văn học"...) và thiếu rung cảm cá nhân.\n'
+  +'- 80..100 ("Rất cao"): Văn phong rập khuôn rõ rệt từ đầu đến cuối, cấu trúc liệt kê công thức 3-5 ý, từ nối rập khuôn, còn dấu vết định dạng Markdown (**in đậm**, tiêu đề #, gạch đầu dòng, dấu —), thiếu trải nghiệm/liên hệ cá nhân tự nhiên so với văn phong học sinh THPT.\n'
+  +'Quy tắc chống đánh oan & nêu dẫn chứng: Không bao giờ khẳng định chắc chắn 100%; nếu bài viết quá ngắn (<45 từ) không có Markdown/sáo ngữ đặc trưng thì giữ `confidence: "Thấp"` và tránh đẩy `percent` lên quá cao; mỗi mục trong `signals` phải trích dẫn ngắn gọn cụm từ cụ thể ngay trong bài viết để chứng minh.\n'
   +'Trả về DUY NHẤT JSON hợp lệ đúng schema: '
-  +'{ "reviewText": "1. Điểm nổi bật...\\n2. Điểm cần bổ sung / chỉnh sửa...\\n3. Gợi ý mức đánh giá tham khảo...", "aiEstimate": { "percent": 0, "level": "Thấp|Trung bình|Cao|Rất cao", "signals": ["..."], "note": "..." } } '
-  +'(trong đó `percent` là số nguyên 0..100; `level` theo ngưỡng: <=25 "Thấp", 26..55 "Trung bình", 56..79 "Cao", >=80 "Rất cao"; `signals` gồm tối đa 4 nhận xét ngắn gọn nêu dấu hiệu văn phong cụ thể; `note` nhắc rõ đây chỉ là ước lượng tham khảo).'
+  +'{ "reviewText": "1. Điểm nổi bật...\\n2. Điểm cần bổ sung / chỉnh sửa...\\n3. Gợi ý mức đánh giá tham khảo...", "aiEstimate": { "percent": 0, "level": "Thấp|Trung bình|Cao|Rất cao", "confidence": "Thấp|Trung bình|Cao", "signals": ["..."], "humanSignals": ["..."], "note": "..." } } '
+  +'(trong đó `percent` là số nguyên 0..100; `level` theo ngưỡng: <=25 "Thấp", 26..55 "Trung bình", 56..79 "Cao", >=80 "Rất cao"; `confidence` là "Thấp", "Trung bình" hoặc "Cao"; `signals` gồm tối đa 4 nhận xét ngắn gọn nêu dấu hiệu AI có trích dẫn cụ thể; `humanSignals` gồm tối đa 2 dấu hiệu viết tự nhiên của con người nếu có; `note` nhắc rõ đây chỉ là ước lượng tham khảo).'
   +(cleanHint?`\nChỉ dẫn quản trị bổ sung: ${cleanHint}`:'');
 }
 
@@ -534,13 +563,17 @@ export async function callGeminiEssayReview({
  studentAnswer,
  studentName='',
  extraHint='',
+ violationsCount=0,
  fetchImpl=fetch,
 }){
  const instructions=buildEssayReviewInstructions(extraHint);
+ const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount});
+ const stylometryBlock=formatStylometryPromptBlock(stylometry);
 
  const prompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${question}\n`
   +(rubric?`Gợi ý / tiêu chí chấm của giáo viên: ${rubric}\n`:'')
   +(studentName?`Học sinh: ${studentName}\n`:'')
+  +`${stylometryBlock}\n`
   +`--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${studentAnswer}\n--- HẾT BÀI VIẾT ---`;
 
  const schema={
@@ -554,7 +587,9 @@ export async function callGeminiEssayReview({
     properties:{
      percent:{type:'INTEGER'},
      level:{type:'STRING'},
+     confidence:{type:'STRING'},
      signals:{type:'ARRAY',items:{type:'STRING'}},
+     humanSignals:{type:'ARRAY',items:{type:'STRING'}},
      note:{type:'STRING'},
     },
    },
@@ -574,6 +609,7 @@ export async function callGeminiEssayReview({
     systemInstruction:{parts:[{text:instructions}]},
     contents:[{role:'user',parts:[{text:prompt}]}],
     generationConfig:{
+     temperature:0.15,
      maxOutputTokens:1600,
      responseMimeType:'application/json',
      responseSchema:schema,
@@ -601,6 +637,9 @@ export async function callGeminiEssayReview({
  if(!reply)fail(502,'Google Gemini chưa trả về nội dung nhận xét. Vui lòng thử lại.');
  const normalized=normalizeEssayReviewResult(reply);
  if(!normalized.text)fail(502,'Google Gemini chưa trả về nội dung nhận xét. Vui lòng thử lại.');
+ if(normalized.aiEstimate){
+  normalized.aiEstimate=calibrateAiStyleEstimate(normalized.aiEstimate,stylometry);
+ }
  return normalized;
 }
 

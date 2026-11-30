@@ -19,6 +19,11 @@ import {runPaidAi} from './paid_ai.mjs';
 import {TelemetryService} from './telemetry.mjs';
 import {enforceAdminAccess,handleAdminApi,renderAdminHtml} from './admin_routes.mjs';
 import {
+  analyzeVietnameseAiStyle,
+  calibrateAiStyleEstimate,
+  formatStylometryPromptBlock,
+} from './ai_style_detector.mjs';
+import {
   LITERATURE_ONLY_RULE,
   NON_LITERATURE_REPLY,
   attachmentToOpenAiPart,
@@ -1156,21 +1161,26 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const workTitle=work?work.title:(room.customTitle||'Tài liệu / Đề bài riêng');
      const workAuthor=work?work.author:'Ngữ liệu giáo viên';
      const studentLabel=student.className?`${student.name} (${student.className})`:student.name;
+     const violationsCount=(student.violations??[]).length;
      const tracked=await runTrackedAi({account:{id:member.id,name:member.name,email:`Phòng ${room.code}`},feature:'essay_review',s,config,workId:room.workId||'custom',workTitle:`${workTitle} · ${student.name}`,promptChars:studentAnswer.length},async()=>{
       let reviewObj;
       let replyChars=0;
       if(config.provider==='gemini'){
-       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,fetchImpl});
+       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,fetchImpl});
        replyChars=JSON.stringify(reviewObj).length;
       }else{
        const instructions=buildEssayReviewInstructions(s.customSystemHint);
+       const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount});
+       const stylometryBlock=formatStylometryPromptBlock(stylometry);
        const userPrompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${q.question}\n`
         +(q.rubric?`Gợi ý / tiêu chí chấm của giáo viên: ${q.rubric}\n`:'')
-        +`Học sinh: ${studentLabel}\n--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${studentAnswer}\n--- HẾT BÀI VIẾT ---`;
+        +`Học sinh: ${studentLabel}\n`
+        +`${stylometryBlock}\n`
+        +`--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${studentAnswer}\n--- HẾT BÀI VIẾT ---`;
        const reasoningModel=/^(gpt-5|o\d)/i.test(config.model??'');
        let response;
        try{
-        response=await fetchImpl('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:config.model,instructions,input:[{role:'user',content:userPrompt}],...(reasoningModel?{reasoning:{effort:'low'}}:{}),max_output_tokens:1600,store:false}),signal:AbortSignal.timeout(45000)});
+        response=await fetchImpl('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:config.model,instructions,input:[{role:'user',content:userPrompt}],...(reasoningModel?{reasoning:{effort:'low'}}:{temperature:0.15}),max_output_tokens:1600,store:false}),signal:AbortSignal.timeout(45000)});
         if(!response.ok)fail(response.status===429?429:502,response.status===429?'Dịch vụ OpenAI đã đến hạn mức. Thử lại sau.':'OpenAI chưa gợi ý được nhận xét cho bài viết này.');
        }catch(e){if(e.status)throw e;fail(504,'AI phản hồi chậm hoặc mất kết nối. Bạn có thể thử lại.');}
        const result=await response.json();
@@ -1178,6 +1188,9 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
        if(!rawReply)fail(502,'AI chưa trả về gợi ý nhận xét. Vui lòng thử lại.');
        reviewObj=normalizeEssayReviewResult(rawReply);
        if(!reviewObj.text)fail(502,'AI chưa trả về gợi ý nhận xét. Vui lòng thử lại.');
+       if(reviewObj.aiEstimate){
+        reviewObj.aiEstimate=calibrateAiStyleEstimate(reviewObj.aiEstimate,stylometry);
+       }
        replyChars=rawReply.length;
       }
       return {reviewObj,replyChars,provider:config.provider||'openai',model:config.model};
