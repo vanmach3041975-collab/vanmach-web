@@ -2,6 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {OpenAIProfiles} from './openai_profiles.mjs';
@@ -48,6 +50,26 @@ import {
  } from './gemini_adapter.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
+const gzipAsync=promisify(zlib.gzip);
+const brotliAsync=promisify(zlib.brotliCompress);
+const BROTLI_FAST_OPTS={[zlib.constants.BROTLI_PARAM_QUALITY]:4};
+const COMPRESSIBLE_EXTS=new Set(['.html','.js','.mjs','.css','.json','.wasm','.ttf','.otf','.svg']);
+const parseAcceptEncoding=header=>{
+ const raw=String(header??'').toLowerCase();
+ if(!raw)return '';
+ if(/\bbr\b/.test(raw))return 'br';
+ if(/\bgzip\b/.test(raw))return 'gzip';
+ return '';
+};
+const etagMatches=(header,etag)=>{
+ if(!header||!etag)return false;
+ if(header.trim()==='*')return true;
+ const norm=etag.replace(/^W\//i,'');
+ return String(header).split(',').some(part=>{
+  const p=part.trim();
+  return p===etag||p.replace(/^W\//i,'')===norm;
+ });
+};
 const webRoot=path.resolve(here,'../02_FLUTTER_APP/build/web');
 const content=JSON.parse(fs.readFileSync(path.resolve(here,'../02_FLUTTER_APP/assets/content/works.json'),'utf8'));
 try {process.loadEnvFile(path.join(here,'.env'));} catch(e) {if(e.code!=='ENOENT')throw e;}
@@ -81,17 +103,25 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   confirmationUntil:Number(process.env.PAYOS_WEBHOOK_CONFIRM_BEFORE??0)});
  const freeAccess=new FreeAccess(db);
  const staticEtagCache=new Map();
- const etagForStatic=(file,stat)=>{
+ const staticEtagInflight=new Map();
+ const etagForStatic=async(file,stat)=>{
   const cached=staticEtagCache.get(file);
   if(cached&&cached.size===stat.size&&cached.mtimeMs===stat.mtimeMs)return cached.etag;
-  const hash=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0,16);
-  const etag=`W/"${stat.size}-${hash}"`;
-  if(staticEtagCache.size>=500){
-   const oldest=staticEtagCache.keys().next().value;
-   if(oldest!==undefined)staticEtagCache.delete(oldest);
-  }
-  staticEtagCache.set(file,{size:stat.size,mtimeMs:stat.mtimeMs,etag});
-  return etag;
+  const inflight=staticEtagInflight.get(file);
+  if(inflight)return inflight;
+  const work=(async()=>{
+   const data=await fs.promises.readFile(file);
+   const hash=crypto.createHash('sha256').update(data).digest('hex').slice(0,16);
+   const etag=`W/"${stat.size}-${hash}"`;
+   if(staticEtagCache.size>=500){
+    const oldest=staticEtagCache.keys().next().value;
+    if(oldest!==undefined)staticEtagCache.delete(oldest);
+   }
+   staticEtagCache.set(file,{size:stat.size,mtimeMs:stat.mtimeMs,etag});
+   return etag;
+  })();
+  staticEtagInflight.set(file,work);
+  try{return await work;}finally{staticEtagInflight.delete(file);}
  };
  const rates=new Map();
  const limit=(key,max,window=3600000)=>{
@@ -290,6 +320,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     completedWorkIds:cleanIds(cw.completedWorkIds,120,60),
    };
   }
+  const timelines={};
+  if(raw.timelines&&typeof raw.timelines==='object'&&!Array.isArray(raw.timelines)){
+   for(const [k,v] of Object.entries(raw.timelines).slice(0,150)){
+    if(typeof k==='string'&&k.trim()&&v)timelines[k.trim().slice(0,60)]=true;
+   }
+  }
   return {
    ...(grade!==null?{grade}:{}),
    className:text(raw.className,30),
@@ -303,6 +339,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    bookmarks,
    learned,
    scores,
+   ...(Object.keys(timelines).length?{timelines}:{}),
    drafts,
    outlines,
    examHistory,
@@ -428,7 +465,29 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
  };
  const server=http.createServer(async(req,res)=>{
   let freePermit;
-  const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
+  const send=async(status,data)=>{
+   const jsonBuf=Buffer.from(JSON.stringify(data),'utf8');
+   const enc=jsonBuf.length>1024?parseAcceptEncoding(req.headers['accept-encoding']):'';
+   const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'};
+   if(jsonBuf.length>1024)headers['Vary']='Accept-Encoding';
+   if(enc==='br'){
+    const compressed=await brotliAsync(jsonBuf,BROTLI_FAST_OPTS);
+    headers['Content-Encoding']='br';
+    headers['Content-Length']=String(compressed.length);
+    res.writeHead(status,headers);
+    return res.end(req.method==='HEAD'?undefined:compressed);
+   }
+   if(enc==='gzip'){
+    const compressed=await gzipAsync(jsonBuf);
+    headers['Content-Encoding']='gzip';
+    headers['Content-Length']=String(compressed.length);
+    res.writeHead(status,headers);
+    return res.end(req.method==='HEAD'?undefined:compressed);
+   }
+   headers['Content-Length']=String(jsonBuf.length);
+   res.writeHead(status,headers);
+   return res.end(req.method==='HEAD'?undefined:jsonBuf);
+  };
   try{
    const url=new URL(req.url,'http://localhost');
    const host=(req.headers.host??'').split(':')[0];
@@ -531,12 +590,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(decoded.includes('\0'))fail(400,'Đường dẫn không hợp lệ.');
     let file=path.resolve(webDir,'.'+decoded);
     if(file!==webDir&&!file.startsWith(webDir+path.sep))fail(403,'Đường dẫn không hợp lệ.');
-    if(fs.existsSync(file)&&fs.statSync(file).isDirectory())file=path.join(file,'index.html');
-    if(!fs.existsSync(file)) {if(path.extname(file))fail(404,'Không tìm thấy tệp.');file=path.join(webDir,'index.html');}
-    if(!fs.existsSync(file))fail(503,'Chưa có bản web. Chạy flutter build web trước.');
+    let stat=await fs.promises.stat(file).catch(()=>null);
+    if(stat?.isDirectory()){file=path.join(file,'index.html');stat=await fs.promises.stat(file).catch(()=>null);}
+    if(!stat){if(path.extname(file))fail(404,'Không tìm thấy tệp.');file=path.join(webDir,'index.html');stat=await fs.promises.stat(file).catch(()=>null);}
+    if(!stat)fail(503,'Chưa có bản web. Chạy flutter build web trước.');
     const ext=path.extname(file).toLowerCase();
-    const stat=fs.statSync(file);
-    const etag=etagForStatic(file,stat);
+    const etag=await etagForStatic(file,stat);
     const relPosix=path.relative(webDir,file).split(path.sep).join('/');
     const baseName=path.basename(file);
     const isHashedImmutable=/\.[a-f0-9]{8,}\.(js|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
@@ -548,9 +607,27 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     else if(ext==='.json'&&relPosix.startsWith('assets/'))cache='public, max-age=300, stale-while-revalidate=86400';
     const baseHeaders={'Content-Type':mime[ext]??'application/octet-stream','Cache-Control':cache,'ETag':etag};
     if(ext==='.html')baseHeaders['Cross-Origin-Opener-Policy']='same-origin-allow-popups';
-    if(req.headers['if-none-match']===etag){
+    if(COMPRESSIBLE_EXTS.has(ext))baseHeaders['Vary']='Accept-Encoding';
+    if(etagMatches(req.headers['if-none-match'],etag)){
      res.writeHead(304,baseHeaders);
      return res.end();
+    }
+    const enc=COMPRESSIBLE_EXTS.has(ext)&&stat.size>1024?parseAcceptEncoding(req.headers['accept-encoding']):'';
+    if(enc){
+     const sidecar=file+'.'+(enc==='br'?'br':'gz');
+     const sideStat=await fs.promises.stat(sidecar).catch(()=>null);
+     if(sideStat?.isFile()){
+      res.writeHead(200,{...baseHeaders,'Content-Encoding':enc,'Content-Length':String(sideStat.size)});
+      if(req.method==='HEAD')return res.end();
+      return fs.createReadStream(sidecar).pipe(res);
+     }
+     if(stat.size<=8*1024*1024){
+      const raw=await fs.promises.readFile(file);
+      const compressed=enc==='br'?await brotliAsync(raw,BROTLI_FAST_OPTS):await gzipAsync(raw);
+      res.writeHead(200,{...baseHeaders,'Content-Encoding':enc,'Content-Length':String(compressed.length)});
+      if(req.method==='HEAD')return res.end();
+      return res.end(compressed);
+     }
     }
     res.writeHead(200,{...baseHeaders,'Content-Length':String(stat.size)});
     if(req.method==='HEAD')return res.end();
@@ -1059,10 +1136,8 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(member.role!=='teacher')fail(403,'Chỉ giáo viên được sửa câu hỏi.');
      if(room.status!=='waiting')fail(409,'Chỉ sửa câu hỏi trước khi bắt đầu quiz.');
      room.questions=validateQuiz(body.questions);
-     if(room.workId==='custom'){
-      if(typeof body.customTitle==='string'&&text(body.customTitle,120))room.customTitle=text(body.customTitle,120);
-      if(typeof body.customPassage==='string')room.customPassage=text(body.customPassage,12000);
-     }
+     if(room.workId==='custom'&&typeof body.customTitle==='string'&&text(body.customTitle,120))room.customTitle=text(body.customTitle,120);
+     if(typeof body.customPassage==='string')room.customPassage=text(body.customPassage,12000);
      putRoom(room);return send(200,view(room,member));
     }
     if(['start','close'].includes(action)&&req.method==='POST'){
@@ -1180,12 +1255,9 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(member.role!=='teacher')fail(403,'Chỉ giáo viên mới được nhờ AI gợi ý nhận xét.');
      const s=runtimeSettings();
      if(!effectiveAllowGuestAi(s)&&!room.creatorUserId){
-      const bearerTok=(req.headers.authorization??'').replace(/^Bearer /,'');
-      const hasAccountToken=bearerTok&&bearerTok!==member.token;
-      if(hasAccountToken){auth.user(bearerTok);}
-      else{fail(401,'Hãy đăng nhập tài khoản trước khi tạo phòng và dùng AI gợi ý nhận xét.');}
+      fail(401,'Hãy đăng nhập tài khoản trước khi tạo phòng và dùng AI gợi ý nhận xét.');
      }
-     limit('essay-review:'+member.id,s.aiRateLimitPerHour,3600000);
+     limit('essay-review:'+(room.creatorUserId?member.id:ip),s.aiRateLimitPerHour,3600000);
      const studentId=text(body.studentId,80);
      const questionId=text(body.questionId,80);
      const student=room.members.find(m=>m.id===studentId&&m.role!=='teacher');
@@ -1234,16 +1306,30 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       }
       return {reviewObj,replyChars,provider:config.provider||'openai',model:config.model};
      });
-     student.essayReviews=student.essayReviews??{};
-     student.essayReviews[q.id]={
+     const reviewEntry={
       text:tracked.reviewObj.text,
       aiEstimate:tracked.reviewObj.aiEstimate??null,
       model:config.model,
       provider:config.provider||'openai',
       at:Date.now(),
      };
-     putRoom(room);
-     return send(200,{review:student.essayReviews[q.id],room:view(room,member)});
+     let updatedRoom;
+     let updatedTeacher=member;
+     db.exec('BEGIN IMMEDIATE');
+     try{
+      updatedRoom=getRoom(match[1]);
+      const latestStudent=updatedRoom.members.find(m=>m.id===studentId&&m.role!=='teacher');
+      if(!latestStudent)fail(404,'Không tìm thấy học sinh trong phòng.');
+      latestStudent.essayReviews=latestStudent.essayReviews??{};
+      latestStudent.essayReviews[q.id]=reviewEntry;
+      updatedTeacher=updatedRoom.members.find(m=>m.id===member.id)??member;
+      putRoom(updatedRoom);
+      db.exec('COMMIT');
+     }catch(e){
+      try{db.exec('ROLLBACK');}catch{}
+      throw e;
+     }
+     return send(200,{review:reviewEntry,room:view(updatedRoom,updatedTeacher)});
     }
     if(action==='messages'&&req.method==='POST'){
      if(room.status==='closed')fail(409,'Phòng đã kết thúc.');
@@ -1253,7 +1339,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
    }
    fail(404,'Không tìm thấy chức năng.');
-  }catch(e){if(freePermit)freeAccess.cancel(freePermit);if(!res.headersSent)send(e.status??500,{error:e.status?e.message:'Máy chủ gặp lỗi. Vui lòng thử lại.'});else res.end();}
+  }catch(e){if(freePermit)freeAccess.cancel(freePermit);if(!res.headersSent)await send(e.status??500,{error:e.status?e.message:'Máy chủ gặp lỗi. Vui lòng thử lại.'});else res.end();}
  });
  server.on('close',()=>db.close());
  return server;

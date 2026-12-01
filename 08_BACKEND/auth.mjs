@@ -48,7 +48,10 @@ export class AuthService {
  }
  limit(key,max=10,window=900000) {
   const now=this.now();
-  this.db.prepare('DELETE FROM auth_rate_limits WHERE expires<=?').run(now);
+  if(!this._lastLimitCleanup||now-this._lastLimitCleanup>=60000){
+   this._lastLimitCleanup=now;
+   this.db.prepare('DELETE FROM auth_rate_limits WHERE expires<=?').run(now);
+  }
   // Hash bucket identifiers so this table does not duplicate emails/IPs.
   // SQLite updates survive restart and are shared by services using the same DB.
   const r=this.db.prepare(`INSERT INTO auth_rate_limits VALUES(?,1,?)
@@ -86,7 +89,7 @@ export class AuthService {
   return this.session(u);
  }
  publicUser(u){return {id:u.id,email:u.email,name:u.name,provider:u.provider,emailVerified:!!u.verified,profileComplete:!!u.complete};}
- session(u){const token=random(),expires=this.now()+30*86400000;this.db.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(hash(token),u.id,expires);this.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(this.now());return {token,expires,user:this.publicUser(u)};}
+ session(u){const now=this.now();const token=random(),expires=now+30*86400000;this.db.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(hash(token),u.id,expires);if(!this._lastSessionCleanup||now-this._lastSessionCleanup>=60000){this._lastSessionCleanup=now;this.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(now);}return {token,expires,user:this.publicUser(u)};}
  user(token){if(typeof token!=='string'||token.length>200)fail(401,'Phiên đăng nhập đã hết hạn.');const u=this.db.prepare('SELECT u.* FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?').get(hash(token),this.now());if(!u)fail(401,'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');return u;}
  async register(body,ip){this.limit('register:'+ip,8);const email=emailOf(body.email);if(!validEmail(email))fail(400,'Địa chỉ email chưa hợp lệ.');const name=nameOf(body.name),password=await passwordHash(passwordOf(body.password));
   if(this.db.prepare("SELECT id FROM auth_users WHERE email=? AND provider='email'").get(email))fail(409,'Không thể tạo tài khoản bằng email này. Hãy thử đăng nhập hoặc khôi phục mật khẩu.');

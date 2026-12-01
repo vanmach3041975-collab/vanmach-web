@@ -44,9 +44,7 @@ const TIER1_AI_CLICHES=[
  'vẽ nên một bức tranh',
  'bức tranh thiên nhiên',
  'hiện lên đầy sống động',
- 'giàu sức gợi',
  'giàu tính biểu cảm',
- 'giàu giá trị nhân đạo',
  'giá trị nghệ thuật đặc sắc',
  'thành công trong việc',
  'điểm nhấn đặc sắc',
@@ -60,17 +58,13 @@ const TIER1_AI_CLICHES=[
  'tấm lòng nhân đạo sâu sắc',
  'khơi gợi cảm xúc',
  'chạm đến trái tim người đọc',
- 'dư âm sâu lắng',
  'mang đậm dấu ấn',
  'cấu trúc chặt chẽ',
  'tạo nên chiều sâu',
  'vẽ ra trước mắt người đọc',
  'là minh chứng rõ nét',
- 'phản ánh chân thực',
- 'thông qua hình ảnh',
  'qua hình tượng nhân vật',
  'không chỉ mang ý nghĩa',
- 'không chỉ thể hiện',
  'mà còn là lời khẳng định',
  'giúp người đọc cảm nhận sâu sắc',
  'vẻ đẹp tâm hồn cao quý',
@@ -107,6 +101,12 @@ const TIER2_DISCOURSE_TRANSITIONS=[
  'đồng thời',
  'bên cạnh việc',
  'có thể thấy',
+ 'giàu sức gợi',
+ 'giàu giá trị nhân đạo',
+ 'dư âm sâu lắng',
+ 'phản ánh chân thực',
+ 'thông qua hình ảnh',
+ 'không chỉ thể hiện',
 ];
 
 const HUMAN_VOICE_PHRASES=[
@@ -124,7 +124,6 @@ const HUMAN_VOICE_PHRASES=[
 ];
 
 const HUMAN_COLLOQUIAL_PHRASES=[
- 'thực sự',
  'thật ra',
  'kiểu như',
  'rất là',
@@ -150,7 +149,8 @@ function escapeRegex(s){
 function findMatchedPhrases(lowerText,phrases){
  const matched=[];
  for(const phrase of phrases){
-  if(lowerText.includes(phrase)){
+  const re=new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(phrase)}(?![\\p{L}\\p{N}])`,'iu');
+  if(re.test(lowerText)){
    matched.push(phrase);
   }
  }
@@ -236,9 +236,10 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
  const words=raw?raw.split(/\s+/).filter(Boolean):[];
  const wordCount=words.length;
 
- const sentenceSegments=raw
-  ?raw.split(/(?<!\d)[.!?…]+(?=\s|$)|\n+/)
-   .map(s=>s.trim())
+ const sentenceProtected=raw.replace(/\b(GS|PGS|TS|ThS|BS|KS|TP|NXB|tr|v\.v|Jr|Sr|Mr|Mrs|Dr)\./gi,'$1\u0000');
+ const sentenceSegments=sentenceProtected
+  ?sentenceProtected.split(/(?<!\d)[.!?…]+(?=\s|$)|\n+/)
+   .map(s=>s.replaceAll('\u0000','.').trim())
    .filter(Boolean)
   :[];
  const meaningfulSentences=sentenceSegments.filter(s=>s.split(/\s+/).filter(Boolean).length>=2);
@@ -323,9 +324,9 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
  const zeroErrorPolish=wordCount>=80
   &&!hasMicroImperfection
   &&sentenceCount>=4
-  &&commaPerSentence>=0.9
+  &&commaPerSentence>=0.95
   &&allCleanStarts
-  &&(aiPhraseCount>=2||(noPersonalOrColloquial&&exclamationCount===0));
+  &&(aiPhraseCount>=2||(noPersonalOrColloquial&&exclamationCount===0&&tier1Matches.length>=1));
 
  const cleanTelemetry=sanitizeTelemetry(telemetry);
  const pastedRatio=cleanTelemetry&&raw.length>0
@@ -535,9 +536,14 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
   );
  }
 
- const semanticPercent=criteriaPercent!==null
-  ?Math.max(llmPercent,Math.round(llmPercent*0.35+criteriaPercent*0.65))
-  :llmPercent;
+ let semanticPercent=llmPercent;
+ if(criteriaPercent!==null){
+  if(criteriaPercent>=llmPercent){
+   semanticPercent=Math.round(llmPercent*0.35+criteriaPercent*0.65);
+  }else if(criteriaPercent<llmPercent-15){
+   semanticPercent=Math.round(llmPercent*0.55+criteriaPercent*0.45);
+  }
+ }
 
  let calibrated=semanticPercent;
  if(analysis.stylometryPercent>calibrated){
