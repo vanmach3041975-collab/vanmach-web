@@ -25,6 +25,7 @@ import {
   analyzeVoiceMirror,
   calibrateAiStyleEstimate,
   formatStylometryPromptBlock,
+  fuseVoiceMirrorWithAi,
 } from './ai_style_detector.mjs';
 import {
   LITERATURE_ONLY_RULE,
@@ -34,12 +35,14 @@ import {
   buildQuizDraftInstructions,
   buildReadingExamInstructions,
   buildReadingExamPrompt,
+  buildVoiceMirrorAuditInstructions,
   callGeminiEssayReview,
   callGeminiHandwritingReview,
   callGeminiQuizDraft,
   callGeminiReadingExam,
   callGeminiReadingExamGrade,
   callGeminiTutor,
+  callGeminiVoiceMirrorAudit,
   callGeminiWritingInlineReview,
   detectObviouslyNonLiteratureText,
   detectWorkFromMessages,
@@ -47,6 +50,7 @@ import {
   normalizeQuizDraftMode,
   normalizeQuizDraftResult,
   normalizeReadingExam,
+  normalizeVoiceMirrorAudit,
   normalizeWritingInlineReview,
  } from './gemini_adapter.mjs';
 
@@ -849,6 +853,55 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      }
      const draftText=body.text.trim().slice(0,12000);
      return send(200,{voiceMirror:analyzeVoiceMirror(draftText)});
+    }
+    if(req.method==='POST'&&url.pathname==='/api/writing/voice-mirror-ai'){
+     const s=runtimeSettings();
+     const authHeader=(req.headers.authorization??'').replace(/^Bearer /,'');
+     const account=authHeader||!effectiveAllowGuestAi(s)?auth.user(authHeader):null;
+     limit('voice-mirror-ai:'+(account?account.id:ip),s.aiRateLimitPerHour,3600000);
+     if(typeof body.text!=='string'||body.text.trim().length<30){
+      fail(400,'Hãy nhập ít nhất vài câu (tối thiểu 30 ký tự) để quét sâu Lai 2 tầng.');
+     }
+     const draftText=body.text.trim().slice(0,12000);
+     const workTitle=text(body.workTitle,140);
+     const config=effectiveAiConfig(s);
+     const tracked=await runTrackedAi({account,feature:'voice_mirror_ai',s,config,workId:'voice-mirror',workTitle:workTitle||'Gương Soi Giọng Văn AI',promptChars:draftText.length},async()=>{
+      if(config.provider==='gemini'){
+       const voiceMirror=await callGeminiVoiceMirrorAudit({apiKey:config.apiKey,model:config.model,draftText,workTitle,extraHint:s.customSystemHint,fetchImpl});
+       return {payload:{voiceMirror,provider:'gemini',model:config.model},provider:'gemini',model:config.model,replyChars:JSON.stringify(voiceMirror).length};
+      }
+      const tier1=analyzeVoiceMirror(draftText);
+      const stylometry=analyzeVietnameseAiStyle(draftText);
+      const stylometryBlock=formatStylometryPromptBlock(stylometry);
+      const numberedSentences=tier1.sentences.map((st,idx)=>`[${idx}] ${st.text}`).join('\n');
+      const instructions=appendAdminHint(buildVoiceMirrorAuditInstructions(),s);
+      const userInput=(workTitle?`Chủ đề / Tác phẩm: ${workTitle}\n`:'')
+       +`${stylometryBlock}\n`
+       +`--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${draftText}\n--- HẾT BÀI VIẾT ---\n`
+       +`Danh sách câu đã đánh chỉ số:\n${numberedSentences}`;
+      let response;
+      try{
+       response=await fetchImpl('https://api.openai.com/v1/responses',{
+        method:'POST',
+        headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},
+        body:JSON.stringify({
+         model:config.model,
+         instructions,
+         input:[{role:'user',content:userInput}],
+         max_output_tokens:2200,
+         store:false,
+        }),
+        signal:AbortSignal.timeout(55000),
+       });
+       if(!response.ok)fail(response.status===429?429:502,'OpenAI chưa hoàn tất phân tích Lai 2 tầng.');
+      }catch(e){if(e.status)throw e;fail(504,'AI phản hồi chậm hoặc mất kết nối.');}
+      const payload=await response.json();
+      const raw=(payload.output?.flatMap(i=>i.content??[]).filter(i=>i.type==='output_text').map(i=>i.text).join('\n')??'').trim();
+      const audit=normalizeVoiceMirrorAudit(raw);
+      const voiceMirror=fuseVoiceMirrorWithAi(tier1,audit);
+      return {payload:{voiceMirror,provider:'openai',model:config.model},provider:'openai',model:config.model,replyChars:JSON.stringify(voiceMirror).length};
+     });
+     return send(200,tracked.payload);
     }
     if(req.method==='POST'&&url.pathname==='/api/writing/inline-review'){
      const s=runtimeSettings();
