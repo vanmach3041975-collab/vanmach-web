@@ -8,6 +8,7 @@ import {firebaseVerifier} from './firebase_identity.mjs';
 const scrypt=promisify(crypto.scrypt);
 const random=()=>crypto.randomBytes(32).toString('base64url');
 const hash=value=>crypto.createHash('sha256').update(value).digest('base64url');
+const deterministicUserId=(provider,key)=>'u_'+hash(String(provider||'email')+':'+String(key)).slice(0,24);
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const emailOf=value=>typeof value==='string'?value.trim().toLowerCase():'';
 const validEmail=value=>value.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -82,18 +83,24 @@ export class AuthService {
   // Keep passwordless identity separate from password/Firebase accounts.
   let u=this.db.prepare("SELECT * FROM auth_users WHERE provider='email_otp' AND subject=?").get(email);
   if(!u){
-   const candidate={id:random(),email,name:'',password:null,provider:'email_otp',subject:email,verified:1,complete:0,created:this.now()};
+   const candidate={id:deterministicUserId('email_otp',email),email,name:'',password:null,provider:'email_otp',subject:email,verified:1,complete:0,created:this.now()};
    this.db.prepare('INSERT OR IGNORE INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(candidate));
    u=this.db.prepare("SELECT * FROM auth_users WHERE provider='email_otp' AND subject=?").get(email)??candidate;
   }
   return this.session(u);
  }
- publicUser(u){return {id:u.id,email:u.email,name:u.name,provider:u.provider,emailVerified:!!u.verified,profileComplete:!!u.complete};}
+ stableAccountKey(u){
+  if(!u)return '';
+  const provider=u.provider||'email';
+  const sub=typeof u.subject==='string'?u.subject.trim():'';
+  return sub?`${provider}:${sub}`:`${provider}:${emailOf(u.email)}`;
+ }
+ publicUser(u){return {id:u.id,email:u.email,name:u.name,provider:u.provider,emailVerified:!!u.verified,profileComplete:!!u.complete,accountKey:this.stableAccountKey(u)};}
  session(u){const now=this.now();const token=random(),expires=now+30*86400000;this.db.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(hash(token),u.id,expires);if(!this._lastSessionCleanup||now-this._lastSessionCleanup>=60000){this._lastSessionCleanup=now;this.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(now);}return {token,expires,user:this.publicUser(u)};}
  user(token){if(typeof token!=='string'||token.length>200)fail(401,'Phiên đăng nhập đã hết hạn.');const u=this.db.prepare('SELECT u.* FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?').get(hash(token),this.now());if(!u)fail(401,'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');return u;}
  async register(body,ip){this.limit('register:'+ip,8);const email=emailOf(body.email);if(!validEmail(email))fail(400,'Địa chỉ email chưa hợp lệ.');const name=nameOf(body.name),password=await passwordHash(passwordOf(body.password));
   if(this.db.prepare("SELECT id FROM auth_users WHERE email=? AND provider='email'").get(email))fail(409,'Không thể tạo tài khoản bằng email này. Hãy thử đăng nhập hoặc khôi phục mật khẩu.');
-  const u={id:random(),email,name,password,provider:'email',subject:null,verified:0,complete:1,created:this.now()};this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));return this.session(u);
+  const u={id:deterministicUserId('email',email),email,name,password,provider:'email',subject:null,verified:0,complete:1,created:this.now()};this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));return this.session(u);
  }
  async login(body,ip){this.limit('login-ip:'+ip,40);const email=emailOf(body.email);this.limit('login-email:'+hash(email),12);const password=typeof body.password==='string'&&body.password.length<=128?body.password:'';const u=this.db.prepare("SELECT * FROM auth_users WHERE email=? AND provider='email'").get(email);const okay=await matches(password,u?.password??await this.dummy);if(!u||!okay)fail(401,'Email hoặc mật khẩu chưa đúng.');return this.session(u);}
  logout(token){this.db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(hash(token));return {ok:true};}
@@ -126,7 +133,7 @@ export class AuthService {
    const payload=this.verifyIdentity?await this.verifyIdentity(tokens.id_token,provider): (await jwtVerify(tokens.id_token,this.keys[provider],{issuer:provider==='google'?['https://accounts.google.com','accounts.google.com']:'https://appleid.apple.com',audience:provider==='google'?c.googleId:c.appleId,algorithms:['RS256']})).payload;
    if(payload.nonce!==flow.nonce||typeof payload.sub!=='string'||!payload.sub||payload.sub.length>255)throw Error('identity mismatch');
    let u=this.db.prepare('SELECT * FROM auth_users WHERE provider=? AND subject=?').get(provider,payload.sub);
-   if(!u){const email=emailOf(payload.email);if(!validEmail(email)||![true,'true'].includes(payload.email_verified))throw Error('unverified identity email');const proposed=typeof payload.name==='string'?payload.name.slice(0,40):'';u={id:random(),email,name:proposed,password:null,provider,subject:payload.sub,verified:1,complete:0,created:this.now()};this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));}
+   if(!u){const email=emailOf(payload.email);if(!validEmail(email)||![true,'true'].includes(payload.email_verified))throw Error('unverified identity email');const proposed=typeof payload.name==='string'?payload.name.slice(0,40):'';u={id:deterministicUserId(provider,payload.sub),email,name:proposed,password:null,provider,subject:payload.sub,verified:1,complete:0,created:this.now()};this.db.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(u));}
    const ticket=random();this.db.prepare('INSERT INTO auth_tickets VALUES(?,?,?,?)').run(hash(ticket),u.id,flow.challenge,this.now()+120000);this.db.prepare('DELETE FROM auth_tickets WHERE expires<?').run(this.now());return this.callbackLocation(flow,{ticket});
   }catch{return this.callbackLocation(flow,{error:'authentication_failed'});}
  }
@@ -139,7 +146,7 @@ export class AuthService {
   let u=this.db.prepare("SELECT * FROM auth_users WHERE provider='firebase' AND subject=?").get(subject);
   if(!u){
    const name=typeof claims.name==='string'?claims.name.trim().slice(0,40):'';
-   const candidate={id:random(),email:emailOf(claims.email),name,password:null,provider:'firebase',subject,verified:claims.email_verified===true?1:0,complete:name.length>=2?1:0,created:this.now()};
+   const candidate={id:deterministicUserId('firebase',subject),email:emailOf(claims.email),name,password:null,provider:'firebase',subject,verified:claims.email_verified===true?1:0,complete:name.length>=2?1:0,created:this.now()};
    this.db.prepare('INSERT OR IGNORE INTO auth_users VALUES(?,?,?,?,?,?,?,?,?)').run(...Object.values(candidate));
    u=this.db.prepare("SELECT * FROM auth_users WHERE provider='firebase' AND subject=?").get(subject)??candidate;
   }

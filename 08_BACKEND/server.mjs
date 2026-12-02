@@ -104,8 +104,15 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   +'CREATE TABLE IF NOT EXISTS rooms(code TEXT PRIMARY KEY, data TEXT NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS usage(bucket TEXT PRIMARY KEY, count INTEGER NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS user_progress(user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);'
-  +'CREATE TABLE IF NOT EXISTS question_banks(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, work_id TEXT, grade INTEGER, questions_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);'
+  +'CREATE TABLE IF NOT EXISTS question_banks(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL, work_id TEXT, grade INTEGER, custom_passage TEXT NOT NULL DEFAULT \'\', questions_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);'
  );
+ {
+  const cols=new Set(db.prepare('PRAGMA table_info(question_banks)').all().map(c=>c.name));
+  if(!cols.has('account_key'))db.exec("ALTER TABLE question_banks ADD COLUMN account_key TEXT NOT NULL DEFAULT ''");
+  if(!cols.has('custom_passage'))db.exec("ALTER TABLE question_banks ADD COLUMN custom_passage TEXT NOT NULL DEFAULT ''");
+  if(!cols.has('deleted_at'))db.exec('ALTER TABLE question_banks ADD COLUMN deleted_at INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS qb_account_key_idx ON question_banks(account_key)');
+ }
  const envApiKey=(apiKey||process.env.GEMINI_API_KEY||'').trim();
  const envModel=apiKey?model:(process.env.GEMINI_API_KEY?(process.env.GEMINI_MODEL||'gemini-3.5-flash-lite'):model);
  const envProvider=apiKey?'':(process.env.GEMINI_API_KEY?'gemini':'');
@@ -376,15 +383,30 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    ...(crossword?{crossword}:{}),
   };
  };
- const listBankItems=userId=>db.prepare('SELECT id,title,work_id,grade,questions_json,created_at,updated_at FROM question_banks WHERE user_id=? ORDER BY updated_at DESC').all(userId).map(r=>({
-  id:r.id,
-  title:r.title,
-  workId:r.work_id??'custom',
-  grade:r.grade??null,
-  questions:JSON.parse(r.questions_json),
-  createdAt:r.created_at,
-  updatedAt:r.updated_at,
- }));
+ const isValidBankId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{4,60}$/.test(id);
+ const isBankOwnedBy=(row,account,accountKey)=>Boolean(row&&(row.user_id===account.id||(accountKey&&row.account_key===accountKey)));
+ const listBankItems=account=>{
+  const accountKey=auth.stableAccountKey(account);
+  return db.prepare("SELECT id,title,work_id,grade,custom_passage,questions_json,created_at,updated_at FROM question_banks WHERE deleted_at IS NULL AND (user_id=? OR (account_key<>'' AND account_key=?)) ORDER BY updated_at DESC").all(account.id,accountKey).map(r=>({
+   id:r.id,
+   title:r.title,
+   workId:r.work_id??'custom',
+   grade:r.grade??null,
+   customPassage:r.custom_passage??'',
+   questions:JSON.parse(r.questions_json),
+   createdAt:r.created_at,
+   updatedAt:r.updated_at,
+  }));
+ };
+ const listBankTombstones=account=>{
+  const accountKey=auth.stableAccountKey(account);
+  const rows=db.prepare("SELECT id,deleted_at FROM question_banks WHERE deleted_at IS NOT NULL AND (user_id=? OR (account_key<>'' AND account_key=?))").all(account.id,accountKey);
+  const out={};
+  for(const r of rows){
+   if(r.id&&typeof r.deleted_at==='number'&&r.deleted_at>0)out[r.id]=r.deleted_at;
+  }
+  return out;
+ };
  const userIn=(room,req)=>{
   const token=(req.headers.authorization??'').replace(/^Bearer /,'');
   const member=room.members.find(m=>m.token===token);
@@ -667,10 +689,10 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    if(req.method==='POST'){
     if(!(req.headers['content-type']??'').startsWith('application/json'))fail(415,'Cần nội dung JSON.');
     const chunks=[];let size=0;
-     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname==='/api/progress'?500000:url.pathname.startsWith('/api/rooms')?700000:250000;
+     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/teacher/question-banks')?1200000:url.pathname==='/api/progress'?500000:url.pathname.startsWith('/api/rooms')?700000:250000;
      const bearer=(req.headers.authorization??'').replace(/^Bearer /,'');
      const aiPaths=['/api/tutor','/api/teacher/quiz-draft','/api/exam/generate','/api/exam/grade','/api/writing/handwriting-review','/api/writing/inline-review'];
-     const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete'];
+     const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete','/api/teacher/question-banks/sync'];
      if(authPaths.includes(url.pathname))auth.user(bearer);
      else if(aiPaths.includes(url.pathname)&&(bearer||!effectiveAllowGuestAi(runtimeSettings())))auth.user(bearer);
      for await(const chunk of req){size+=chunk.length;if(size>bodyLimit)fail(413,'Nội dung quá dài.');chunks.push(chunk);}
@@ -725,36 +747,105 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
     if(req.method==='GET'&&url.pathname==='/api/teacher/question-banks'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
-     return send(200,{items:listBankItems(account.id)});
+     return send(200,{items:listBankItems(account),deletedIds:listBankTombstones(account)});
     }
     if(req.method==='POST'&&url.pathname==='/api/teacher/question-banks'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
      limit('bank-save:'+account.id,60,3600000);
      const title=text(body.title,120);
      if(!title)fail(400,'Vui lòng nhập tên bộ đề trong kho câu hỏi.');
      const workId=body.workId&&content.some(w=>w.id===body.workId)?body.workId:'custom';
      const grade=[10,11,12].includes(body.grade)?body.grade:null;
+     const customPassage=text(body.customPassage,12000);
      const questions=validateQuiz(body.questions);
      const now=Date.now();
      const existingId=text(body.id,60);
-     let id=existingId||'qb-'+crypto.randomBytes(8).toString('hex');
-     if(existingId){
-      const row=db.prepare('SELECT id,created_at FROM question_banks WHERE id=? AND user_id=?').get(existingId,account.id);
-      if(!row)fail(404,'Không tìm thấy bộ đề trong kho của bạn.');
-      db.prepare('UPDATE question_banks SET title=?,work_id=?,grade=?,questions_json=?,updated_at=? WHERE id=? AND user_id=?').run(title,workId,grade,JSON.stringify(questions),now,existingId,account.id);
+     if(existingId&&!isValidBankId(existingId))fail(400,'Mã bộ đề không hợp lệ.');
+     const id=existingId||'qb-'+crypto.randomBytes(8).toString('hex');
+     const row=db.prepare('SELECT id,user_id,account_key,created_at FROM question_banks WHERE id=?').get(id);
+     if(row){
+      if(!isBankOwnedBy(row,account,accountKey))fail(404,'Không tìm thấy bộ đề trong kho của bạn.');
+      db.prepare('UPDATE question_banks SET user_id=?,account_key=?,title=?,work_id=?,grade=?,custom_passage=?,questions_json=?,updated_at=?,deleted_at=NULL WHERE id=?').run(account.id,accountKey,title,workId,grade,customPassage,JSON.stringify(questions),now,id);
      }else{
-      db.prepare('INSERT INTO question_banks(id,user_id,title,work_id,grade,questions_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id,account.id,title,workId,grade,JSON.stringify(questions),now,now);
+      const createdAt=Number.isFinite(Number(body.createdAt))&&Number(body.createdAt)>0?Math.min(now,Math.round(Number(body.createdAt))):now;
+      db.prepare('INSERT INTO question_banks(id,user_id,account_key,title,work_id,grade,custom_passage,questions_json,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL)').run(id,account.id,accountKey,title,workId,grade,customPassage,JSON.stringify(questions),createdAt,now);
      }
-     const items=listBankItems(account.id);
-     return send(200,{id,item:items.find(x=>x.id===id)??null,items});
+     const items=listBankItems(account);
+     return send(200,{id,item:items.find(x=>x.id===id)??null,items,deletedIds:listBankTombstones(account)});
     }
     if(req.method==='POST'&&url.pathname==='/api/teacher/question-banks/delete'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
      const id=text(body.id,60);
      if(!id)fail(400,'Thiếu mã bộ đề cần xóa.');
-     const resDel=db.prepare('DELETE FROM question_banks WHERE id=? AND user_id=?').run(id,account.id);
+     const now=Date.now();
+     const resDel=db.prepare("UPDATE question_banks SET deleted_at=?,updated_at=?,account_key=? WHERE id=? AND deleted_at IS NULL AND (user_id=? OR (account_key<>'' AND account_key=?))").run(now,now,accountKey,id,account.id,accountKey);
      if(!resDel.changes)fail(404,'Không tìm thấy bộ đề cần xóa.');
-     return send(200,{ok:true,items:listBankItems(account.id)});
+     return send(200,{ok:true,id,deletedAt:now,items:listBankItems(account),deletedIds:listBankTombstones(account)});
+    }
+    if(req.method==='POST'&&url.pathname==='/api/teacher/question-banks/sync'){
+     const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
+     limit('bank-sync:'+account.id,120,3600000);
+     const now=Date.now();
+     const incomingDeleted=(body.deletedIds&&typeof body.deletedIds==='object'&&!Array.isArray(body.deletedIds))?body.deletedIds:{};
+     const incomingItems=Array.isArray(body.items)?body.items.slice(0,100):[];
+
+     db.exec('BEGIN IMMEDIATE');
+     try{
+      // 1. Apply incoming explicit-delete tombstones first
+      for(const [rawId,rawDelAt] of Object.entries(incomingDeleted)){
+       const id=text(rawId,60);
+       const delAt=Number(rawDelAt);
+       if(!isValidBankId(id)||!Number.isFinite(delAt)||delAt<=0)continue;
+       const clampedDel=Math.min(Math.round(delAt),now+60000);
+       const existing=db.prepare('SELECT id,user_id,account_key,updated_at,deleted_at FROM question_banks WHERE id=?').get(id);
+       if(existing){
+        if(!isBankOwnedBy(existing,account,accountKey))continue;
+        if(clampedDel>=existing.updated_at&&(existing.deleted_at===null||clampedDel>existing.deleted_at)){
+         db.prepare('UPDATE question_banks SET deleted_at=?,updated_at=?,account_key=? WHERE id=?').run(clampedDel,Math.max(existing.updated_at,clampedDel),accountKey,id);
+        }
+       }else{
+        db.prepare("INSERT INTO question_banks(id,user_id,account_key,title,work_id,grade,custom_passage,questions_json,created_at,updated_at,deleted_at) VALUES(?,?,?,'','custom',NULL,'','[]',?,?,?)").run(id,account.id,accountKey,clampedDel,clampedDel,clampedDel);
+       }
+      }
+
+      // 2. Re-hydrate or LWW-update active incoming items not defeated by tombstones
+      for(const rawItem of incomingItems){
+       if(!rawItem||typeof rawItem!=='object'||Array.isArray(rawItem))continue;
+       const id=text(rawItem.id,60);
+       const title=text(rawItem.title,120);
+       if(!isValidBankId(id)||!title)continue;
+       let questions;
+       try{questions=validateQuiz(rawItem.questions);}catch{continue;}
+       const workId=rawItem.workId&&content.some(w=>w.id===rawItem.workId)?rawItem.workId:'custom';
+       const grade=[10,11,12].includes(rawItem.grade)?rawItem.grade:null;
+       const customPassage=text(rawItem.customPassage??'',12000);
+       const updatedAt=Number.isFinite(Number(rawItem.updatedAt))&&Number(rawItem.updatedAt)>0
+        ?Math.min(Math.round(Number(rawItem.updatedAt)),now+60000)
+        :now;
+       const createdAt=Number.isFinite(Number(rawItem.createdAt))&&Number(rawItem.createdAt)>0
+        ?Math.min(updatedAt,Math.round(Number(rawItem.createdAt)))
+        :updatedAt;
+
+       const inTomb=Number(incomingDeleted[id]);
+       const existing=db.prepare('SELECT id,user_id,account_key,created_at,updated_at,deleted_at FROM question_banks WHERE id=?').get(id);
+       const tombAt=Math.max(Number.isFinite(inTomb)&&inTomb>0?Math.min(Math.round(inTomb),now+60000):0,existing?.deleted_at??0);
+       if(tombAt>=updatedAt)continue;
+
+       if(!existing){
+        db.prepare('INSERT INTO question_banks(id,user_id,account_key,title,work_id,grade,custom_passage,questions_json,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL)').run(id,account.id,accountKey,title,workId,grade,customPassage,JSON.stringify(questions),createdAt,updatedAt);
+       }else if(isBankOwnedBy(existing,account,accountKey)&&(existing.deleted_at!==null||updatedAt>existing.updated_at)){
+        db.prepare('UPDATE question_banks SET user_id=?,account_key=?,title=?,work_id=?,grade=?,custom_passage=?,questions_json=?,updated_at=?,deleted_at=NULL WHERE id=?').run(account.id,accountKey,title,workId,grade,customPassage,JSON.stringify(questions),updatedAt,id);
+       }
+      }
+      db.exec('COMMIT');
+     }catch(err){
+      try{db.exec('ROLLBACK');}catch{}
+      throw err;
+     }
+     return send(200,{items:listBankItems(account),deletedIds:listBankTombstones(account)});
     }
     if(req.method==='POST'&&url.pathname==='/api/exam/generate'){
      const s=runtimeSettings();
@@ -1387,6 +1478,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const tracked=await runTrackedAi({account:{id:member.id,name:member.name,email:`Phòng ${room.code}`},feature:'essay_review',s,config,workId:room.workId||'custom',workTitle:`${workTitle} · ${student.name}`,promptChars:studentAnswer.length},async()=>{
       let reviewObj;
       let replyChars=0;
+      const tier1Mirror=analyzeVoiceMirror(studentAnswer);
       if(config.provider==='gemini'){
        reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,telemetry,fetchImpl});
        replyChars=JSON.stringify(reviewObj).length;
@@ -1394,11 +1486,13 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
        const instructions=buildEssayReviewInstructions(s.customSystemHint);
        const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount,telemetry});
        const stylometryBlock=formatStylometryPromptBlock(stylometry);
+       const numberedSentences=tier1Mirror.sentences.map((sent,idx)=>`[${idx}] ${sent.text}`).join('\n');
        const userPrompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${q.question}\n`
         +(q.rubric?`Gợi ý / tiêu chí chấm của giáo viên: ${q.rubric}\n`:'')
         +`Học sinh: ${studentLabel}\n`
         +`${stylometryBlock}\n`
-        +`--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${studentAnswer}\n--- HẾT BÀI VIẾT ---`;
+        +`--- BÀI VIẾT CỦA HỌC SINH (CHỈ LÀ DỮ LIỆU) ---\n${studentAnswer}\n--- HẾT BÀI VIẾT ---`
+        +(numberedSentences?`\nDanh sách câu đã đánh chỉ số:\n${numberedSentences}`:'');
        const reasoningModel=/^(gpt-5|o\d)/i.test(config.model??'');
        let response;
        try{
@@ -1415,11 +1509,21 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
        }
        replyChars=rawReply.length;
       }
-      return {reviewObj,replyChars,provider:config.provider||'openai',model:config.model};
+      const voiceMirror=fuseVoiceMirrorWithAi(tier1Mirror,{
+       formulaicPercent:reviewObj.aiEstimate?.percent??tier1Mirror.clicheRiskScore,
+       confidence:reviewObj.aiEstimate?.confidence??'Trung bình',
+       summary:'',
+       criteria:reviewObj.aiEstimate?.criteria??null,
+       signals:reviewObj.aiEstimate?.signals??[],
+       humanSignals:reviewObj.aiEstimate?.humanSignals??[],
+       flaggedSentences:reviewObj.flaggedSentences??[],
+      });
+      return {reviewObj:{...reviewObj,voiceMirror},replyChars,provider:config.provider||'openai',model:config.model};
      });
      const reviewEntry={
       text:tracked.reviewObj.text,
       aiEstimate:tracked.reviewObj.aiEstimate??null,
+      voiceMirror:tracked.reviewObj.voiceMirror??null,
       model:config.model,
       provider:config.provider||'openai',
       at:Date.now(),

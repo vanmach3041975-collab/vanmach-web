@@ -109,6 +109,95 @@ const TIER2_DISCOURSE_TRANSITIONS=[
  'không chỉ thể hiện',
 ];
 
+const SCHOOL_ESSAY_CLICHES=[
+ 'như chúng ta đã biết',
+ 'qua tác phẩm trên ta thấy',
+ 'qua tác phẩm trên, ta thấy',
+ 'là một trong những tác phẩm tiêu biểu',
+ 'đã để lại trong lòng người đọc',
+ 'mãi sống trong lòng bạn đọc',
+ 'mãi mãi sống trong lòng người đọc',
+ 'không thể phủ nhận rằng',
+ 'có thể khẳng định rằng',
+ 'tóm lại, tác phẩm đã',
+ 'tác phẩm đã khắc họa thành công',
+ 'người đọc không khỏi xúc động',
+ 'chúng ta cần phải biết',
+ 'với ngòi bút tài hoa',
+ 'một kiệt tác bất hủ',
+];
+
+const NLXH_AI_CLICHES=[
+ 'trong xã hội hiện đại',
+ 'trong xã hội ngày nay',
+ 'trong cuộc sống hiện đại',
+ 'trong cuộc sống ngày nay',
+ 'trong bối cảnh xã hội hiện đại',
+ 'trong thời đại công nghệ số',
+ 'trong thời đại ngày nay',
+ 'là một phẩm chất tốt đẹp',
+ 'là một phẩm chất quý giá',
+ 'là một đức tính quý báu',
+ 'là một yếu tố quan trọng',
+ 'là một trong những yếu tố quan trọng',
+ 'là một phần không thể thiếu',
+ 'mà mỗi con người cần có',
+ 'đóng vai trò vô cùng quan trọng',
+ 'giữ vai trò vô cùng quan trọng',
+ 'góp phần xây dựng một xã hội',
+ 'xây dựng một xã hội văn minh',
+ 'xã hội văn minh, nhân ái',
+ 'xã hội ngày càng tốt đẹp',
+ 'cộng đồng văn minh',
+ 'sống có trách nhiệm',
+ 'sống tốt đẹp và ý nghĩa hơn',
+ 'sống có ý nghĩa hơn',
+ 'cuộc sống tốt đẹp và ý nghĩa',
+ 'cuộc sống trở nên tốt đẹp hơn',
+ 'mỗi chúng ta cần nuôi dưỡng',
+ 'mỗi chúng ta cần rèn luyện',
+ 'mỗi chúng ta cần nhận thức',
+ 'mỗi chúng ta cần phải',
+ 'mỗi người cần rèn luyện',
+ 'từ những việc nhỏ nhất',
+ 'từ những hành động nhỏ nhất',
+ 'những hành động giản dị như',
+ 'những điều tốt đẹp mà người khác',
+ 'được thể hiện qua những hành động',
+ 'những mối quan hệ tốt đẹp',
+ 'dễ đánh mất những mối quan hệ',
+ 'trân trọng những giá trị trong cuộc sống',
+ 'khi con người ngày càng bận rộn',
+ 'bận rộn với công việc và công nghệ',
+ 'càng trở nên cần thiết',
+ 'càng trở nên quan trọng hơn bao giờ hết',
+ 'trở nên quan trọng hơn bao giờ hết',
+ 'đội ngũ y bác sĩ',
+ 'trong đại dịch covid-19',
+ 'những tình nguyện viên',
+ 'nỗ lực giúp đỡ cộng đồng',
+ 'tạo động lực để phát triển',
+ 'vượt qua mọi khó khăn, thử thách',
+ 'vượt qua mọi khó khăn thử thách',
+ 'hướng tới một tương lai tươi sáng',
+ 'nền tảng để con người',
+ 'chìa khóa dẫn đến thành công',
+ 'chìa khóa mở ra cánh cửa',
+ 'không thể tách rời',
+ 'cần có và gìn giữ',
+ 'phát huy những giá trị tốt đẹp',
+ 'lan tỏa những giá trị tích cực',
+ 'lan tỏa năng lượng tích cực',
+ 'những người sống vô ơn',
+ 'phê phán những người',
+ 'thay đổi tích cực cho xã hội',
+ 'góp phần tạo nên một xã hội',
+ 'rèn luyện bản thân mỗi ngày',
+ 'trở thành phiên bản tốt hơn của chính mình',
+];
+
+const NLXH_SENTENCE_STARTERS=/^(?:thứ nhất|thứ hai|thứ ba|đầu tiên|cuối cùng|bên cạnh đó|hơn nữa|ngoài ra|mặt khác|một mặt|tóm lại|nhìn chung|qua đó|từ đó|có thể thấy|có thể khẳng định|đặc biệt|chẳng hạn|ví dụ như|ngược lại|trái lại|vì vậy|do đó|chính vì vậy|tuy nhiên|thực tế cho thấy|như vậy|không chỉ vậy|đồng thời)\b/i;
+
 const HUMAN_VOICE_PHRASES=[
  'theo em',
  'em thấy',
@@ -132,6 +221,90 @@ const HUMAN_COLLOQUIAL_PHRASES=[
  'mình thấy',
  'cũng có chút',
 ];
+
+const LIVED_PERSONAL_VOICE_PHRASES=[
+ ...HUMAN_VOICE_PHRASES,
+ ...HUMAN_COLLOQUIAL_PHRASES,
+ 'em từng',
+ 'mình từng',
+ 'tôi từng',
+ 'em nhớ',
+ 'mình nhớ',
+ 'có lần',
+ 'hôm đó',
+ 'hồi nhỏ',
+ 'bà nội',
+ 'ông ngoại',
+ 'mẹ mình',
+ 'bố mình',
+ 'bạn cùng bàn',
+ 'lớp mình',
+ 'theo mình',
+ 'mình thấy',
+ 'mình nhận thấy',
+ 'mình nghĩ',
+ 'mình ấn tượng',
+ 'mình rất thích',
+ 'với mình',
+ 'bản thân mình',
+ 'riêng mình',
+ 'khi đọc câu',
+ 'tự dưng',
+ 'nghĩ lại',
+ 'lúc ấy',
+ 'đến giờ mình vẫn',
+ 'đến giờ em vẫn',
+];
+
+const LITERARY_CRAFT_TERMS=[
+ 'chi tiết',
+ 'câu thơ',
+ 'hình ảnh',
+ 'chữ',
+];
+
+const LITERARY_SENSORY_VERBS=[
+ 'gợi lên',
+ 'ám ảnh',
+ 'day dứt',
+ 'đối lập',
+ 'ẩn dụ',
+ 'lặng đi',
+ 'chạm tới',
+ 'xé lòng',
+ 'vỡ òa',
+ 'lắng lại',
+ 'khắc khoải',
+ 'chới với',
+ 'nghẹn ngào',
+];
+
+const CALIBRATION_NOTE='Ước lượng mức độ rập khuôn theo văn mẫu và văn bản AI tạo sinh nhằm hỗ trợ rèn giọng viết cá nhân — chỉ mang tính tham khảo học tập, không dùng để quy chụp.';
+
+function detectNlxhFormulaSteps(raw,lower){
+ const labels=[];
+ const headSlice=lower.slice(0,220);
+ if(/(?:trong xã hội|trong cuộc sống|trong thời đại|nhắc đến|giữa dòng chảy|ở bất kỳ thời đại nào)/.test(headSlice)){
+  labels.push('Mở đoạn khái quát thời đại');
+ }
+ if(/(?:\blà sự\b|\blà phẩm chất\b|\blà đức tính\b|\blà thái độ\b|\blà khả năng\b|\blà việc\b)/.test(lower)){
+  labels.push('Định nghĩa khái niệm mẫu');
+ }
+ if(/(?:được thể hiện qua|biểu hiện qua|thể hiện ở việc|không ở đâu xa mà|từ những hành động|từ những việc làm)/.test(lower)){
+  labels.push('Liệt kê biểu hiện');
+ }
+ if(/(?:chẳng hạn|ví dụ như|tiêu biểu là|như trong đại dịch|minh chứng rõ|chúng ta có thể thấy qua)/.test(lower)){
+  labels.push('Dẫn chứng minh họa điển hình');
+ }
+ if(/(?:không chỉ[^.!?\n]{2,70}mà còn|ngược lại,\s*(?:những|có những|vẫn còn|một số)|trái lại,\s*(?:những|có những))/.test(raw)){
+  labels.push('Song hành / Phản đề công thức');
+ }
+ const tailSlice=lower.slice(Math.max(0,lower.length-260));
+ if(/(?:vì vậy,\s*mỗi chúng ta|bởi vậy,\s*mỗi người|hãy biết|cần nuôi dưỡng|cần rèn luyện|ý nghĩa hơn|văn minh,\s*nhân ái|tốt đẹp hơn)/.test(tailSlice)){
+  labels.push('Chốt bài học kêu gọi chung');
+ }
+ return {count:labels.length,labels};
+}
 
 const CRITERIA_KEYS=[
  'prosePolish',
@@ -297,10 +470,14 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
  const lower=raw.toLowerCase();
  const tier1Matches=findMatchedPhrases(lower,TIER1_AI_CLICHES);
  const tier2Info=countPhraseOccurrences(lower,TIER2_DISCOURSE_TRANSITIONS);
+ const schoolMatches=findMatchedPhrases(lower,SCHOOL_ESSAY_CLICHES);
+ const nlxhMatches=findMatchedPhrases(lower,NLXH_AI_CLICHES);
+ const formulaSteps=detectNlxhFormulaSteps(raw,lower);
+ const starterTransitionCount=sentenceSegments.filter(s=>NLXH_SENTENCE_STARTERS.test(s.trim())).length;
  const tier2DensityPer100=wordCount>0?(tier2Info.total*100)/wordCount:0;
  const parallelismCount=(raw.match(/không chỉ[^.!?\n]{2,70}mà còn/gi)??[]).length
   +(raw.match(/vừa[^.!?\n]{2,50}vừa/gi)??[]).length;
- const aiPhraseCount=tier1Matches.length+tier2Info.total;
+ const aiPhraseCount=tier1Matches.length+tier2Info.total+schoolMatches.length+nlxhMatches.length;
 
  const rhetoricalQaCount=(raw.match(/phải chăng[^?\n]{4,100}\?|\bvậy\b[^?\n]{4,80}\?/gi)??[]).length;
  const commaCount=(raw.match(/,/g)??[]).length;
@@ -326,7 +503,7 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
   &&sentenceCount>=4
   &&commaPerSentence>=0.95
   &&allCleanStarts
-  &&(aiPhraseCount>=2||(noPersonalOrColloquial&&exclamationCount===0&&tier1Matches.length>=1));
+  &&(aiPhraseCount>=2||(noPersonalOrColloquial&&exclamationCount===0&&(tier1Matches.length+nlxhMatches.length+schoolMatches.length)>=1));
 
  const cleanTelemetry=sanitizeTelemetry(telemetry);
  const pastedRatio=cleanTelemetry&&raw.length>0
@@ -337,6 +514,17 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
  );
 
  let clichéScore=clamp(tier1Matches.length*9,0,42);
+ if(nlxhMatches.length>0||schoolMatches.length>0){
+  clichéScore+=Math.min(38,(nlxhMatches.length+schoolMatches.length)*8);
+ }
+ if(formulaSteps.count>=4){
+  clichéScore+=(formulaSteps.count-2)*8;
+ }else if(formulaSteps.count===3){
+  clichéScore+=6;
+ }
+ if(starterTransitionCount>=2){
+  clichéScore+=Math.min(18,starterTransitionCount*4.5);
+ }
  if(tier2Info.total>=3&&tier2DensityPer100>=4.0){
   clichéScore+=22;
  }else if(tier2Info.total>=2&&tier2DensityPer100>=2.6){
@@ -387,13 +575,13 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
   if(hasHighBurstiness)humanDeduction+=8;
   if(colloquialMatches.length>0||hasMicroImperfection)humanDeduction+=6;
   humanDeduction=clamp(humanDeduction,0,20);
-  if(tier1Matches.length>=2||zeroErrorPolish){
+  if(tier1Matches.length>=2||nlxhMatches.length>=2||zeroErrorPolish){
    humanDeduction=Math.round(humanDeduction*0.5);
   }
  }
 
  let stylometryPercent=clamp(Math.round(10+formattingScore+clichéScore+rhythmScore-humanDeduction),0,100);
- if(wordCount<45&&!hasFormattingResidue&&!strongPasteDetected&&(tier1Matches.length+tier2Info.total)<3){
+ if(wordCount<45&&!hasFormattingResidue&&!strongPasteDetected&&(tier1Matches.length+tier2Info.total+nlxhMatches.length+schoolMatches.length)<3){
   stylometryPercent=Math.min(stylometryPercent,48);
  }
 
@@ -417,10 +605,17 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
   if(emDashCount>=3)parts.push(`${emDashCount} dấu gạch ngang dài (—)`);
   aiSignals.push(`Còn dấu vết định dạng sao chép từ AI (${parts.join(', ')})`);
  }
+ if(formulaSteps.count>=4){
+  aiSignals.push(`Đi theo ${formulaSteps.count}/6 bước khung công thức văn mẫu (${formulaSteps.labels.slice(0,3).join(', ')})`);
+ }
  if(tier1Matches.length>0){
   aiSignals.push(`Lặp cụm sáo ngữ AI thường gặp: "${tier1Matches.slice(0,2).join('", "')}"`);
  }
- if(tier2Info.total>=2&&(tier2DensityPer100>=2.6||tier2Info.total>=3)){
+ if((nlxhMatches.length>0||schoolMatches.length>0)&&aiSignals.length<4){
+  const combined=cleanTextList([...nlxhMatches,...schoolMatches],3,100);
+  aiSignals.push(`Dùng cụm khuôn mẫu NLXH / văn mẫu quen: "${combined.slice(0,2).join('", "')}"`);
+ }
+ if(tier2Info.total>=2&&(tier2DensityPer100>=2.6||tier2Info.total>=3)&&aiSignals.length<4){
   aiSignals.push(`Mật độ từ nối chuyển đoạn công thức cao ("${tier2Info.matched.slice(0,3).join('", "')}")`);
  }
  if(zeroErrorPolish&&aiSignals.length<4){
@@ -461,6 +656,11 @@ export function analyzeVietnameseAiStyle(studentAnswer,{violationsCount=0,teleme
   tier2Matches:tier2Info.matched,
   tier2Total:tier2Info.total,
   tier2DensityPer100:Number(tier2DensityPer100.toFixed(2)),
+  schoolMatches,
+  nlxhMatches,
+  formulaStepsCount:formulaSteps.count,
+  formulaStepLabels:formulaSteps.labels,
+  starterTransitionCount,
   parallelismCount,
   aiPhraseCount,
   telemetry:cleanTelemetry,
@@ -486,13 +686,16 @@ export function formatStylometryPromptBlock(analysis){
  const formatLine=analysis.hasFormattingResidue
   ?`CÓ dấu vết Markdown/sao chép AI (${formatParts.join(', ')})`
   :(formatParts.length?`ít/không rõ (${formatParts.join(', ')})`:'Không có (lưu ý: AI viết văn xuôi sạch thường KHÔNG có Markdown)');
- const clichéLine=analysis.tier1Matches.length||analysis.tier2Matches.length
+ const nlxhSchoolList=cleanTextList([...(analysis.nlxhMatches??[]),...(analysis.schoolMatches??[])],5,100);
+ const clichéLine=(analysis.tier1Matches.length||analysis.tier2Matches.length||nlxhSchoolList.length)
   ?[
-   analysis.tier1Matches.length?`Cụm AI (${analysis.tier1Matches.length}): "${analysis.tier1Matches.slice(0,5).join('", "')}"`:'',
+   analysis.tier1Matches.length?`Cụm AI NLVH (${analysis.tier1Matches.length}): "${analysis.tier1Matches.slice(0,5).join('", "')}"`:'',
+   nlxhSchoolList.length?`Cụm sáo ngữ NLXH / văn mẫu (${nlxhSchoolList.length}): "${nlxhSchoolList.slice(0,5).join('", "')}"`:'',
    analysis.tier2Matches.length?`Từ nối công thức (${analysis.tier2Total} lượt, ${analysis.tier2DensityPer100}/100 từ): "${analysis.tier2Matches.slice(0,5).join('", "')}"`:'',
   ].filter(Boolean).join(' | ')
   :'Chưa khớp cụm từ điển cố định';
  const polishParts=[];
+ if((analysis.formulaStepsCount??0)>=3)polishParts.push(`khung công thức ${analysis.formulaStepsCount}/6 bước (${(analysis.formulaStepLabels??[]).join(', ')})`);
  if(analysis.zeroErrorPolish)polishParts.push('trau chuốt đồng nhất không lỗi chính tả');
  if(analysis.openingClosingSymmetry)polishParts.push('mở–kết khuôn mẫu');
  if(analysis.rhetoricalQaCount>0)polishParts.push(`${analysis.rhetoricalQaCount} câu hỏi tu từ kiểu AI`);
@@ -633,179 +836,6 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  };
  if(criteria)out.criteria=criteria;
  return out;
-}
-
-const SCHOOL_ESSAY_CLICHES=[
- 'như chúng ta đã biết',
- 'qua tác phẩm trên ta thấy',
- 'qua tác phẩm trên, ta thấy',
- 'là một trong những tác phẩm tiêu biểu',
- 'đã để lại trong lòng người đọc',
- 'mãi sống trong lòng bạn đọc',
- 'mãi mãi sống trong lòng người đọc',
- 'không thể phủ nhận rằng',
- 'có thể khẳng định rằng',
- 'tóm lại, tác phẩm đã',
- 'tác phẩm đã khắc họa thành công',
- 'người đọc không khỏi xúc động',
- 'chúng ta cần phải biết',
- 'với ngòi bút tài hoa',
- 'một kiệt tác bất hủ',
-];
-
-const NLXH_AI_CLICHES=[
- 'trong xã hội hiện đại',
- 'trong xã hội ngày nay',
- 'trong cuộc sống hiện đại',
- 'trong cuộc sống ngày nay',
- 'trong bối cảnh xã hội hiện đại',
- 'trong thời đại công nghệ số',
- 'trong thời đại ngày nay',
- 'là một phẩm chất tốt đẹp',
- 'là một phẩm chất quý giá',
- 'là một đức tính quý báu',
- 'là một yếu tố quan trọng',
- 'là một trong những yếu tố quan trọng',
- 'là một phần không thể thiếu',
- 'mà mỗi con người cần có',
- 'đóng vai trò vô cùng quan trọng',
- 'giữ vai trò vô cùng quan trọng',
- 'góp phần xây dựng một xã hội',
- 'xây dựng một xã hội văn minh',
- 'xã hội văn minh, nhân ái',
- 'xã hội ngày càng tốt đẹp',
- 'cộng đồng văn minh',
- 'sống có trách nhiệm',
- 'sống tốt đẹp và ý nghĩa hơn',
- 'sống có ý nghĩa hơn',
- 'cuộc sống tốt đẹp và ý nghĩa',
- 'cuộc sống trở nên tốt đẹp hơn',
- 'mỗi chúng ta cần nuôi dưỡng',
- 'mỗi chúng ta cần rèn luyện',
- 'mỗi chúng ta cần nhận thức',
- 'mỗi chúng ta cần phải',
- 'mỗi người cần rèn luyện',
- 'từ những việc nhỏ nhất',
- 'từ những hành động nhỏ nhất',
- 'những hành động giản dị như',
- 'những điều tốt đẹp mà người khác',
- 'được thể hiện qua những hành động',
- 'những mối quan hệ tốt đẹp',
- 'dễ đánh mất những mối quan hệ',
- 'trân trọng những giá trị trong cuộc sống',
- 'khi con người ngày càng bận rộn',
- 'bận rộn với công việc và công nghệ',
- 'càng trở nên cần thiết',
- 'càng trở nên quan trọng hơn bao giờ hết',
- 'trở nên quan trọng hơn bao giờ hết',
- 'đội ngũ y bác sĩ',
- 'trong đại dịch covid-19',
- 'những tình nguyện viên',
- 'nỗ lực giúp đỡ cộng đồng',
- 'tạo động lực để phát triển',
- 'vượt qua mọi khó khăn, thử thách',
- 'vượt qua mọi khó khăn thử thách',
- 'hướng tới một tương lai tươi sáng',
- 'nền tảng để con người',
- 'chìa khóa dẫn đến thành công',
- 'chìa khóa mở ra cánh cửa',
- 'không thể tách rời',
- 'cần có và gìn giữ',
- 'phát huy những giá trị tốt đẹp',
- 'lan tỏa những giá trị tích cực',
- 'lan tỏa năng lượng tích cực',
- 'những người sống vô ơn',
- 'phê phán những người',
- 'thay đổi tích cực cho xã hội',
- 'góp phần tạo nên một xã hội',
- 'rèn luyện bản thân mỗi ngày',
- 'trở thành phiên bản tốt hơn của chính mình',
-];
-
-const NLXH_SENTENCE_STARTERS=/^(?:thứ nhất|thứ hai|thứ ba|đầu tiên|cuối cùng|bên cạnh đó|hơn nữa|ngoài ra|mặt khác|một mặt|tóm lại|nhìn chung|qua đó|từ đó|có thể thấy|có thể khẳng định|đặc biệt|chẳng hạn|ví dụ như|ngược lại|trái lại|vì vậy|do đó|chính vì vậy|tuy nhiên|thực tế cho thấy|như vậy|không chỉ vậy|đồng thời)\b/i;
-
-const LIVED_PERSONAL_VOICE_PHRASES=[
- ...HUMAN_VOICE_PHRASES,
- ...HUMAN_COLLOQUIAL_PHRASES,
- 'em từng',
- 'mình từng',
- 'tôi từng',
- 'em nhớ',
- 'mình nhớ',
- 'có lần',
- 'hôm đó',
- 'hồi nhỏ',
- 'bà nội',
- 'ông ngoại',
- 'mẹ mình',
- 'bố mình',
- 'bạn cùng bàn',
- 'lớp mình',
- 'theo mình',
- 'mình thấy',
- 'mình nhận thấy',
- 'mình nghĩ',
- 'mình ấn tượng',
- 'mình rất thích',
- 'với mình',
- 'bản thân mình',
- 'riêng mình',
- 'khi đọc câu',
- 'tự dưng',
- 'nghĩ lại',
- 'lúc ấy',
- 'đến giờ mình vẫn',
- 'đến giờ em vẫn',
-];
-
-const LITERARY_CRAFT_TERMS=[
- 'chi tiết',
- 'câu thơ',
- 'hình ảnh',
- 'chữ',
-];
-
-const LITERARY_SENSORY_VERBS=[
- 'gợi lên',
- 'ám ảnh',
- 'day dứt',
- 'đối lập',
- 'ẩn dụ',
- 'lặng đi',
- 'chạm tới',
- 'xé lòng',
- 'vỡ òa',
- 'lắng lại',
- 'khắc khoải',
- 'chới với',
- 'nghẹn ngào',
-];
-
-const CALIBRATION_NOTE='Ước lượng mức độ rập khuôn theo văn mẫu và văn bản AI tạo sinh nhằm hỗ trợ rèn giọng viết cá nhân — chỉ mang tính tham khảo học tập, không dùng để quy chụp.';
-
-function detectNlxhFormulaSteps(raw,lower){
- const labels=[];
- const headSlice=lower.slice(0,220);
- if(/(?:trong xã hội|trong cuộc sống|trong thời đại|nhắc đến|giữa dòng chảy|ở bất kỳ thời đại nào)/.test(headSlice)){
-  labels.push('Mở đoạn khái quát thời đại');
- }
- if(/(?:\blà sự\b|\blà phẩm chất\b|\blà đức tính\b|\blà thái độ\b|\blà khả năng\b|\blà việc\b)/.test(lower)){
-  labels.push('Định nghĩa khái niệm mẫu');
- }
- if(/(?:được thể hiện qua|biểu hiện qua|thể hiện ở việc|không ở đâu xa mà|từ những hành động|từ những việc làm)/.test(lower)){
-  labels.push('Liệt kê biểu hiện');
- }
- if(/(?:chẳng hạn|ví dụ như|tiêu biểu là|như trong đại dịch|minh chứng rõ|chúng ta có thể thấy qua)/.test(lower)){
-  labels.push('Dẫn chứng minh họa điển hình');
- }
- if(/(?:không chỉ[^.!?\n]{2,70}mà còn|ngược lại,\s*(?:những|có những|vẫn còn|một số)|trái lại,\s*(?:những|có những))/.test(raw)){
-  labels.push('Song hành / Phản đề công thức');
- }
- const tailSlice=lower.slice(Math.max(0,lower.length-260));
- if(/(?:vì vậy,\s*mỗi chúng ta|bởi vậy,\s*mỗi người|hãy biết|cần nuôi dưỡng|cần rèn luyện|ý nghĩa hơn|văn minh,\s*nhân ái|tốt đẹp hơn)/.test(tailSlice)){
-  labels.push('Chốt bài học kêu gọi chung');
- }
- return {count:labels.length,labels};
 }
 
 function splitSentencesPreserve(raw){
