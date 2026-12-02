@@ -634,3 +634,225 @@ export function calibrateAiStyleEstimate(llmEstimate,analysis){
  if(criteria)out.criteria=criteria;
  return out;
 }
+
+const SCHOOL_ESSAY_CLICHES=[
+ 'như chúng ta đã biết',
+ 'qua tác phẩm trên ta thấy',
+ 'qua tác phẩm trên, ta thấy',
+ 'là một trong những tác phẩm tiêu biểu',
+ 'đã để lại trong lòng người đọc',
+ 'mãi sống trong lòng bạn đọc',
+ 'mãi mãi sống trong lòng người đọc',
+ 'không thể phủ nhận rằng',
+ 'có thể khẳng định rằng',
+ 'tóm lại, tác phẩm đã',
+ 'tác phẩm đã khắc họa thành công',
+ 'người đọc không khỏi xúc động',
+ 'chúng ta cần phải biết',
+ 'với ngòi bút tài hoa',
+ 'một kiệt tác bất hủ',
+];
+
+const EXTRA_PERSONAL_VOICE_PHRASES=[
+ ...HUMAN_VOICE_PHRASES,
+ ...HUMAN_COLLOQUIAL_PHRASES,
+ 'theo mình',
+ 'mình thấy',
+ 'mình nhận thấy',
+ 'mình nghĩ',
+ 'mình ấn tượng',
+ 'mình rất thích',
+ 'với mình',
+ 'bản thân mình',
+ 'riêng mình',
+ 'khi đọc câu',
+ 'khi đọc đến',
+ 'chi tiết',
+ 'câu thơ',
+ 'hình ảnh',
+ 'chữ',
+];
+
+const LITERARY_SENSORY_VERBS=[
+ 'gợi lên',
+ 'ám ảnh',
+ 'day dứt',
+ 'đối lập',
+ 'ẩn dụ',
+ 'lặng đi',
+ 'chạm tới',
+ 'xé lòng',
+ 'vỡ òa',
+ 'lắng lại',
+ 'khắc khoải',
+ 'chới với',
+ 'nghẹn ngào',
+];
+
+function splitSentencesPreserve(raw){
+ const protectedText=raw.replace(/\b(GS|PGS|TS|ThS|BS|KS|TP|NXB|tr|v\.v|Jr|Sr|Mr|Mrs|Dr)\./gi,'$1\u0000');
+ return protectedText
+  ?protectedText.split(/(?<=[.!?…])(?=\s|$)|\n+/)
+   .map(s=>s.replaceAll('\u0000','.').trim())
+   .filter(Boolean)
+  :[];
+}
+
+/**
+ * Computes an explainable Voice & Originality Mirror analysis for Vietnamese student essays.
+ */
+export function analyzeVoiceMirror(draftText){
+ const raw=String(draftText??'').replace(/\r\n/g,'\n').trim();
+ const analysis=analyzeVietnameseAiStyle(raw);
+ const rawWords=raw?raw.toLowerCase().match(/[\p{L}\p{N}]+/gu)??[]:[];
+ const totalLexWords=rawWords.length;
+ const uniqueWords=new Set(rawWords);
+ const rawTtr=totalLexWords>0?uniqueWords.size/totalLexWords:0;
+ const lengthSmoothing=totalLexWords>0?Math.min(0.18,Math.max(0,(totalLexWords-45)*0.0007)):0;
+ const lexicalDiversity=totalLexWords>0?Number(clamp(rawTtr+lengthSmoothing,0,1).toFixed(2)):0;
+
+ const cv=analysis.sentenceLengthCV;
+ const cvScore=cv===null
+  ?48
+  :cv>=0.52?92:cv>=0.40?80:cv>=0.30?62:cv>=0.22?42:26;
+ const ttrScore=totalLexWords===0?0:clamp(Math.round(lexicalDiversity*112),18,96);
+ const rhythmDiversityScore=analysis.wordCount<15
+  ?clamp(Math.round(ttrScore*0.7),0,75)
+  :clamp(Math.round(cvScore*0.58+ttrScore*0.42),0,100);
+
+ const lower=raw.toLowerCase();
+ const schoolCliches=findMatchedPhrases(lower,SCHOOL_ESSAY_CLICHES);
+ const allCliches=cleanTextList([...schoolCliches,...analysis.tier1Matches],16,120);
+ const quoteMatches=raw.match(/["“«][^"\n”»]{4,140}["”»]/g)??[];
+ const personalVoiceHits=findMatchedPhrases(lower,EXTRA_PERSONAL_VOICE_PHRASES);
+ const sensoryHits=findMatchedPhrases(lower,LITERARY_SENSORY_VERBS);
+
+ let evidenceVoiceScore=24;
+ if(quoteMatches.length>0)evidenceVoiceScore+=Math.min(34,quoteMatches.length*14);
+ if(personalVoiceHits.length>0)evidenceVoiceScore+=Math.min(26,personalVoiceHits.length*8);
+ if(sensoryHits.length>0)evidenceVoiceScore+=Math.min(18,sensoryHits.length*6);
+ if(analysis.wordCount<25)evidenceVoiceScore=Math.min(evidenceVoiceScore,64);
+ evidenceVoiceScore=clamp(Math.round(evidenceVoiceScore),0,100);
+
+ const clicheRiskScore=clamp(
+  Math.round(
+   analysis.stylometryPercent*0.55
+   +Math.min(36,schoolCliches.length*12)
+   +Math.min(24,analysis.tier1Matches.length*8)
+   +Math.min(18,analysis.tier2Total*4.5),
+  ),
+  0,
+  100,
+ );
+
+ let originalityScore=clamp(
+  Math.round(100-clicheRiskScore*0.58+evidenceVoiceScore*0.26+rhythmDiversityScore*0.16-(analysis.stylometryPercent>=65?12:0)),
+  0,
+  100,
+ );
+ if(analysis.wordCount<25){
+  originalityScore=clamp(Math.round(45+(originalityScore-50)*0.45),28,72);
+ }
+
+ let verdictLabel='Đậm màu văn mẫu / AI, nên viết lại bằng giọng mình';
+ if(analysis.wordCount<25){
+  verdictLabel='Bài viết còn ngắn để soi trọn vẹn';
+ }else if(originalityScore>=72&&clicheRiskScore<=35){
+  verdictLabel='Giọng văn riêng nổi bật';
+ }else if(originalityScore>=48){
+  verdictLabel='Khá tự nhiên, còn vài chỗ khuôn mẫu';
+ }
+
+ const rawSentences=splitSentencesPreserve(raw);
+ const sentences=rawSentences.map((sentenceText,idx)=>{
+  const sWords=sentenceText.split(/\s+/).filter(Boolean);
+  const sWordCount=sWords.length;
+  const sLower=sentenceText.toLowerCase();
+  const sSchool=findMatchedPhrases(sLower,SCHOOL_ESSAY_CLICHES);
+  const sTier1=findMatchedPhrases(sLower,TIER1_AI_CLICHES);
+  const sTier2=findMatchedPhrases(sLower,TIER2_DISCOURSE_TRANSITIONS);
+  const sPersonal=findMatchedPhrases(sLower,EXTRA_PERSONAL_VOICE_PHRASES);
+  const sSensory=findMatchedPhrases(sLower,LITERARY_SENSORY_VERBS);
+  const hasQuote=/["“«][^"\n”»]{3,140}["”»]/.test(sentenceText);
+  const hasMd=/\*\*[^*\n]{2,90}\*\*/.test(sentenceText)||/^\s*#{1,4}\s+\S/.test(sentenceText);
+  const sEmDash=(sentenceText.match(/\u2014/g)??[]).length;
+  const hasParallel=/không chỉ[^.!?\n]{2,70}mà còn/i.test(sentenceText);
+  const startsFormula=/^(?:thứ nhất|thứ hai|thứ ba|bên cạnh đó|hơn nữa|ngoài ra|tóm lại|nhìn chung|qua đó|từ đó|có thể thấy|có thể khẳng định)\b/i.test(sentenceText.trim());
+
+  const matchedPhrases=cleanTextList([...sSchool,...sTier1,...(startsFormula?sTier2:[])],6,100);
+  let tag='neutral';
+  let reason='Câu chuyển ý hoặc dẫn dắt trung tính, giữ mạch logic bài viết.';
+  let tip='Nếu muốn câu sắc nét hơn, thử gắn trực tiếp 1 chi tiết nghệ thuật hoặc câu hỏi gợi mở.';
+
+  if(hasMd||sEmDash>=2||sTier1.length>=2||(hasParallel&&sTier1.length>=1)){
+   tag='ai_like';
+   reason=hasMd
+    ?'Câu còn dấu định dạng Markdown hoặc cặp gạch ngang dài dễ gặp ở văn bản AI.'
+    :`Câu lặp mô-típ trau chuốt kiểu AI (${cleanTextList([...sTier1,...matchedPhrases],3,80).join(', ')||'cấu trúc đối xứng khuôn mẫu'}).`;
+   tip='Bỏ khung sáo ngữ; viết lại thẳng cảm nhận của em gắn với 1 chữ/hình ảnh cụ thể trong văn bản.';
+  }else if(sSchool.length>0||sTier1.length>0||(startsFormula&&!hasQuote&&sTier2.length>=1)){
+   tag='cliche';
+   reason=`Có cụm sáo ngữ / mở-chốt kiểu văn mẫu (${matchedPhrases.slice(0,2).join(', ')||'từ nối công thức'}).`;
+   tip='Thay cụm mở đầu chung chung bằng quan sát riêng: "Khi đọc đến chi tiết...", hoặc trích thẳng từ ngữ đắt trong tác phẩm.';
+  }else if(hasQuote||(sPersonal.length>0&&matchedPhrases.length===0)||(sSensory.length>0&&sWordCount>=8)){
+   tag='authentic';
+   reason=hasQuote
+    ?'Có dẫn chứng trích trực tiếp từ văn bản kết hợp lập luận riêng.'
+    :'Giọng văn tự nhiên, có cảm nhận cá nhân và từ ngữ giàu sức gợi.';
+   tip='Giữ mạch phân tích cụ thể này và có thể đào sâu thêm tác dụng nghệ thuật của chi tiết vừa nêu.';
+  }
+
+  return {
+   index:idx,
+   text:sentenceText,
+   wordCount:sWordCount,
+   tag,
+   matchedPhrases,
+   reason,
+   tip,
+  };
+ });
+
+ const authenticCount=sentences.filter(s=>s.tag==='authentic').length;
+ const flaggedCount=sentences.filter(s=>s.tag==='cliche'||s.tag==='ai_like').length;
+
+ const voiceStrengths=[];
+ if(quoteMatches.length>0)voiceStrengths.push(`Có ${quoteMatches.length} trích dẫn trực tiếp bám sát văn bản.`);
+ if(authenticCount>0)voiceStrengths.push(`${authenticCount} câu mang dấu ấn cá nhân & cảm nhận cụ thể.`);
+ if(cv!==null&&cv>=0.40)voiceStrengths.push(`Nhịp câu linh hoạt tự nhiên (CV=${cv.toFixed(2)}).`);
+ if(lexicalDiversity>=0.62&&totalLexWords>=25)voiceStrengths.push(`Vốn từ đa dạng (${Math.round(lexicalDiversity*100)}% từ không lặp).`);
+ if(voiceStrengths.length===0&&analysis.wordCount>=20){
+  voiceStrengths.push('Đã hình thành khung ý cơ bản; hãy thêm trích dẫn nguyên văn để giọng viết bật rõ hơn.');
+ }
+
+ const improvementTips=[];
+ if(allCliches.length>0){
+  improvementTips.push(`Thay ${allCliches.length} cụm sáo ngữ quen thuộc ("${allCliches.slice(0,2).join('", "')}") bằng nhận xét trực tiếp từ chi tiết văn bản.`);
+ }
+ if(quoteMatches.length===0&&analysis.wordCount>=25){
+  improvementTips.push('Chưa thấy trích dẫn trong ngoặc kép — hãy trích ít nhất 1–2 cụm từ hoặc câu thơ nguyên văn để làm điểm tựa lập luận.');
+ }
+ if(cv!==null&&cv<0.32&&analysis.sentenceCount>=4){
+  improvementTips.push(`Độ dài các câu đang khá đều (CV=${cv.toFixed(2)}); thử xen 1 câu ngắn dứt khoát để tạo điểm nhấn.`);
+ }
+ if(flaggedCount===0&&improvementTips.length===0&&analysis.wordCount>=25){
+  improvementTips.push('Giọng văn đang khá sạch và tự nhiên; có thể đối chiếu thêm góc nhìn phản biện trước khi chốt bài.');
+ }
+
+ return {
+  originalityScore,
+  clicheRiskScore,
+  rhythmDiversityScore,
+  evidenceVoiceScore,
+  lexicalDiversity,
+  burstinessCv:cv===null?null:Number(cv.toFixed(2)),
+  wordCount:analysis.wordCount,
+  sentenceCount:sentences.length,
+  verdictLabel,
+  matchedCliches:allCliches,
+  matchedTransitions:analysis.tier2Matches,
+  voiceStrengths:voiceStrengths.slice(0,4),
+  improvementTips:improvementTips.slice(0,4),
+  sentences,
+ };
+}
