@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#FAF8F3" />
+  <meta name="description" content="Văn Mạch — Học Ngữ văn THPT trực quan, Kho Tri thức Thể loại GDPT 2018, sơ đồ tác phẩm, trợ giảng AI và phòng học tương tác." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Văn Mạch" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="apple-touch-icon" href="/icons/Icon-192.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preload" href="/data/works-index.json" as="fetch" crossorigin />
+  <title>Văn Mạch — Học Ngữ văn THPT trực quan & tương tác</title>
+  <script type="module" crossorigin src="/assets/index.Bq3nGLZ4.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-react.CFYbzVF9.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-icons.DhHhqpyB.js">
+  <link rel="stylesheet" crossorigin href="/assets/index.kk_M_Qf7.css">
+</head>
+<body class="bg-[#FAF8F3] text-[#12394D] antialiased selection:bg-[#E4F4F0] selection:text-[#12394D]">
+  <div id="root">
+    <div id="vanmach-boot" style="min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#FAF8F3;color:#12394D;font-family:system-ui,-apple-system,sans-serif;padding:24px;">
+      <div style="max-width:360px;text-align:center;">
+        <div style="width:36px;height:36px;margin:0 auto 12px;border-radius:10px;background:#247C78;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;">V</div>
+        <p style="margin:0;font-weight:600;font-size:15px;">Văn Mạch</p>
+        <p style="margin:4px 0 0;font-size:13px;color:#6B7D82;">Đang mở không gian học Ngữ văn…</p>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      if (window.location.hash && window.location.hash.indexOf('#/') === 0) {
+        var cleanPath = window.location.hash.slice(1) || '/';
+        window.history.replaceState(null, '', cleanPath);
+      }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          regs.forEach(function (reg) {
+            var sw = reg.active || reg.waiting || reg.installing;
+            if (sw && sw.scriptURL && sw.scriptURL.indexOf('flutter_service_worker.js') !== -1) {
+              reg.unregister().catch(function () {});
+            }
+          });
+        }).catch(function () {});
+      }
+      if ('caches' in window) {
+        caches.keys().then(function (keys) {
+          keys.forEach(function (key) {
+            if (key.indexOf('flutter') !== -1) {
+              caches.delete(key).catch(function () {});
+            }
+          });
+        }).catch(function () {});
+      }
+      window.__vanmachInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__vanmachInstallPrompt = e;
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__vanmachInstallPrompt = null;
+      });
+      window.__vanmachCanInstallPwa = function () {
+        return !!window.__vanmachInstallPrompt;
+      };
+      window.__vanmachPromptInstallPwa = function () {
+        var evt = window.__vanmachInstallPrompt;
+        if (!evt) return Promise.resolve('unavailable');
+        try {
+          evt.prompt();
+          return evt.userChoice
+            .then(function (res) {
+              window.__vanmachInstallPrompt = null;
+              return res && res.outcome ? res.outcome : 'dismissed';
+            })
+            .catch(function () {
+              window.__vanmachInstallPrompt = null;
+              return 'unavailable';
+            });
+        } catch (_) {
+          return Promise.resolve('unavailable');
+        }
+      };
+      window.addEventListener('load', function () {
+        if ('serviceWorker' in navigator && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+          navigator.serviceWorker.register('/pwa-sw.js', { updateViaCache: 'none' }).catch(function () {});
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

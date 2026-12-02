@@ -6,7 +6,7 @@ RUN pnpm install --prod --frozen-lockfile
 COPY 08_BACKEND/*.mjs ./
 COPY 08_BACKEND/admin.html ./
 COPY 02_FLUTTER_APP/assets/content/works.json /app/02_FLUTTER_APP/assets/content/works.json
-COPY 02_FLUTTER_APP/build/web /app/02_FLUTTER_APP/build/web
+COPY 02_WEB_APP/dist /app/02_WEB_APP/dist
 RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

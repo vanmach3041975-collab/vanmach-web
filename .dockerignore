@@ -9,7 +9,7 @@
 !02_FLUTTER_APP/assets/
 !02_FLUTTER_APP/assets/content/
 !02_FLUTTER_APP/assets/content/works.json
-!02_FLUTTER_APP/build/
-!02_FLUTTER_APP/build/web/
-!02_FLUTTER_APP/build/web/**
+!02_WEB_APP/
+!02_WEB_APP/dist/
+!02_WEB_APP/dist/**
 !Dockerfile

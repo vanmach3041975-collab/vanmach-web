@@ -80,7 +80,11 @@ const etagMatches=(header,etag)=>{
   return p===etag||p.replace(/^W\//i,'')===norm;
  });
 };
-const webRoot=path.resolve(here,'../02_FLUTTER_APP/build/web');
+const reactWebRoot=path.resolve(here,'../02_WEB_APP/dist');
+const flutterWebRoot=path.resolve(here,'../02_FLUTTER_APP/build/web');
+const webRoot=process.env.VANMACH_WEB_DIR
+ ? path.resolve(process.env.VANMACH_WEB_DIR)
+ : (fs.existsSync(path.join(reactWebRoot,'index.html')) ? reactWebRoot : flutterWebRoot);
 const content=JSON.parse(fs.readFileSync(path.resolve(here,'../02_FLUTTER_APP/assets/content/works.json'),'utf8'));
 try {process.loadEnvFile(path.join(here,'.env'));} catch(e) {if(e.code!=='ENOENT')throw e;}
 const secret=()=>crypto.randomBytes(24).toString('hex');
@@ -336,6 +340,9 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(typeof k==='string'&&k.trim()&&v)timelines[k.trim().slice(0,60)]=true;
    }
   }
+  const learnedGenreCards=Array.isArray(raw.learnedGenreCards)
+   ?[...new Set(raw.learnedGenreCards.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,80)))].slice(0,100)
+   :[];
   return {
    ...(grade!==null?{grade}:{}),
    className:text(raw.className,30),
@@ -348,6 +355,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    dailyGoal:[1,3,5,8].includes(raw.dailyGoal)?raw.dailyGoal:(Number.isInteger(raw.dailyGoal)?Math.max(1,Math.min(20,raw.dailyGoal)):3),
    bookmarks,
    learned,
+   learnedGenreCards,
    scores,
    ...(Object.keys(timelines).length?{timelines}:{}),
    drafts,
@@ -608,13 +616,13 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     const etag=await etagForStatic(file,stat);
     const relPosix=path.relative(webDir,file).split(path.sep).join('/');
     const baseName=path.basename(file);
-    const isHashedImmutable=/\.[a-f0-9]{8,}\.(js|mjs|wasm|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
+    const isHashedImmutable=/\.[a-zA-Z0-9_-]{8,}\.(js|mjs|wasm|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
     let cache='no-cache';
     if(ext==='.html')cache='no-cache';
     else if(isHashedImmutable)cache='public, max-age=31536000, immutable';
     else if(ext==='.wasm')cache='public, max-age=604800';
     else if(['.otf','.ttf','.woff2','.webp','.png','.jpg','.jpeg','.svg','.ico'].includes(ext))cache='public, max-age=604800, stale-while-revalidate=86400';
-    else if(ext==='.json'&&relPosix.startsWith('assets/'))cache='public, max-age=300, stale-while-revalidate=86400';
+    else if(ext==='.json'&&(relPosix.startsWith('assets/')||relPosix.startsWith('data/')))cache='public, max-age=300, stale-while-revalidate=86400';
     const baseHeaders={'Content-Type':mime[ext]??'application/octet-stream','Cache-Control':cache,'ETag':etag};
     if(ext==='.html')baseHeaders['Cross-Origin-Opener-Policy']='same-origin-allow-popups';
     if(COMPRESSIBLE_EXTS.has(ext))baseHeaders['Vary']='Accept-Encoding';
