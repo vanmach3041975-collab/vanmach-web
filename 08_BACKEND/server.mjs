@@ -57,8 +57,18 @@ const COMPRESSIBLE_EXTS=new Set(['.html','.js','.mjs','.css','.json','.wasm','.t
 const parseAcceptEncoding=header=>{
  const raw=String(header??'').toLowerCase();
  if(!raw)return '';
- if(/\bbr\b/.test(raw))return 'br';
- if(/\bgzip\b/.test(raw))return 'gzip';
+ const has=(alg)=>{
+  for(const part of raw.split(',')){
+   const [tok,...params]=part.trim().split(';');
+   if(tok.trim()!==alg)continue;
+   const qParam=params.find(p=>p.trim().startsWith('q='));
+   const q=qParam?Number(qParam.trim().slice(2)):1;
+   if(Number.isNaN(q)||q>0)return true;
+  }
+  return false;
+ };
+ if(has('br'))return 'br';
+ if(has('gzip'))return 'gzip';
  return '';
 };
 const etagMatches=(header,etag)=>{
@@ -598,11 +608,11 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     const etag=await etagForStatic(file,stat);
     const relPosix=path.relative(webDir,file).split(path.sep).join('/');
     const baseName=path.basename(file);
-    const isHashedImmutable=/\.[a-f0-9]{8,}\.(js|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
+    const isHashedImmutable=/\.[a-f0-9]{8,}\.(js|mjs|wasm|otf|ttf|woff2|webp|png|jpg|jpeg|css|json)$/i.test(baseName);
     let cache='no-cache';
     if(ext==='.html')cache='no-cache';
-    else if(ext==='.wasm')cache='public, max-age=604800';
     else if(isHashedImmutable)cache='public, max-age=31536000, immutable';
+    else if(ext==='.wasm')cache='public, max-age=604800';
     else if(['.otf','.ttf','.woff2','.webp','.png','.jpg','.jpeg','.svg','.ico'].includes(ext))cache='public, max-age=604800, stale-while-revalidate=86400';
     else if(ext==='.json'&&relPosix.startsWith('assets/'))cache='public, max-age=300, stale-while-revalidate=86400';
     const baseHeaders={'Content-Type':mime[ext]??'application/octet-stream','Cache-Control':cache,'ETag':etag};
@@ -616,7 +626,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(enc){
      const sidecar=file+'.'+(enc==='br'?'br':'gz');
      const sideStat=await fs.promises.stat(sidecar).catch(()=>null);
-     if(sideStat?.isFile()){
+     if(sideStat?.isFile()&&sideStat.mtimeMs>=stat.mtimeMs){
       res.writeHead(200,{...baseHeaders,'Content-Encoding':enc,'Content-Length':String(sideStat.size)});
       if(req.method==='HEAD')return res.end();
       return fs.createReadStream(sidecar).pipe(res);

@@ -1,6 +1,6 @@
-const CACHE_NAME = 'vanmach-static-v1';
-const IMMUTABLE_PATTERN = /\.(?:wasm|webp|png|jpg|jpeg|svg|otf|ttf|woff2)$/i;
-const HASHED_ASSET_PATTERN = /\.[a-f0-9]{8,}\.(?:js|css|otf|ttf|woff2|webp|json)$/i;
+const CACHE_NAME = 'vanmach-static-v3';
+const HASHED_ASSET_PATTERN = /\.[a-f0-9]{8,}\.(?:js|mjs|wasm|css|otf|ttf|woff2|webp|png|jpg|jpeg|json)$/i;
+const STALE_WHILE_REVALIDATE_PATTERN = /\.(?:webp|png|jpg|jpeg|svg|otf|ttf|woff2)$/i;
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -32,21 +32,47 @@ self.addEventListener('fetch', (event) => {
   ) {
     return;
   }
-  const cacheable =
-    IMMUTABLE_PATTERN.test(url.pathname) ||
-    HASHED_ASSET_PATTERN.test(url.pathname) ||
+
+  // Immutable content-hashed assets: cache-first forever
+  if (HASHED_ASSET_PATTERN.test(url.pathname)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res && res.status === 200 && res.type === 'basic') {
+          cache.put(req, res.clone()).catch(() => {});
+        }
+        return res;
+      }),
+    );
+    return;
+  }
+
+  // Unhashed fonts, icons, WebP covers, and /canvaskit/* runtime:
+  // instant cache hit + silent background refresh on next load
+  const swr =
+    STALE_WHILE_REVALIDATE_PATTERN.test(url.pathname) ||
     url.pathname.startsWith('/canvaskit/');
-  if (!cacheable) return;
+  if (!swr) return;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(req);
-      if (cached) return cached;
-      const res = await fetch(req);
-      if (res && res.status === 200 && res.type === 'basic') {
-        cache.put(req, res.clone()).catch(() => {});
+      const networkPromise = fetch(req)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            cache.put(req, res.clone()).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => null);
+      if (cached) {
+        event.waitUntil(networkPromise);
+        return cached;
       }
-      return res;
+      const fresh = await networkPromise;
+      return fresh || Response.error();
     }),
   );
 });

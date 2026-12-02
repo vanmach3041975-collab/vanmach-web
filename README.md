@@ -25,3 +25,8 @@ Thư mục này chỉ chứa mã nguồn sạch để đẩy lên GitHub và Ren
 4. **Lưu ý với gói Render Free:**
    - Nếu khoảng 15 phút không có người truy cập, Render sẽ tạm ngủ và tự bật lại khi có người mở link (lần mở lại đầu tiên mất khoảng 30-50 giây).
    - Gói Free dùng ổ cứng tạm thời: dữ liệu phòng học đang tạo và tài khoản tạo bằng email/mật khẩu trên máy chủ có thể đặt lại khi Render khởi động lại container; tài khoản Google Firebase vẫn đăng nhập lại bình thường.
+
+5. **Tăng tốc gấp 3-5 lần với Cloudflare CDN (Miễn phí):**
+   - Trỏ tên miền riêng (custom domain) của bạn qua Cloudflare ở chế độ **Proxied (đám mây cam)** hướng về tên miền Render (`<ten-dich-vu>.onrender.com`).
+   - Tạo **Cache Rule** trong Cloudflare Dashboard (**Caching -> Cache Rules -> Create rule**) cho các đường dẫn tĩnh có tiền tố/hậu tố `/assets/*`, `/canvaskit/*`, `/*.wasm`, `/*.js`, `/*.mjs`:
+     - Chọn **Eligible for cache** và bật **Respect origin Cache-Control headers** (để các tệp có hash như `main.dart.<hash>.wasm`, `main.dart.<hash>.mjs`, `main.dart.<hash>.js` được edge cache 1 năm `immutable`, còn `index.html` và `flutter_bootstrap.js` luôn `no-cache`).
