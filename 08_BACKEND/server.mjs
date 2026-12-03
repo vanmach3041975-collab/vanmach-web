@@ -105,6 +105,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   +'CREATE TABLE IF NOT EXISTS usage(bucket TEXT PRIMARY KEY, count INTEGER NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS user_progress(user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS question_banks(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL, work_id TEXT, grade INTEGER, custom_passage TEXT NOT NULL DEFAULT \'\', questions_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);'
+  +'CREATE TABLE IF NOT EXISTS teacher_room_archives(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL DEFAULT \'\', room_code TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);'
  );
  {
   const cols=new Set(db.prepare('PRAGMA table_info(question_banks)').all().map(c=>c.name));
@@ -112,6 +113,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   if(!cols.has('custom_passage'))db.exec("ALTER TABLE question_banks ADD COLUMN custom_passage TEXT NOT NULL DEFAULT ''");
   if(!cols.has('deleted_at'))db.exec('ALTER TABLE question_banks ADD COLUMN deleted_at INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS qb_account_key_idx ON question_banks(account_key)');
+  db.exec('CREATE INDEX IF NOT EXISTS tra_account_key_idx ON teacher_room_archives(account_key)');
  }
  const envApiKey=(apiKey||process.env.GEMINI_API_KEY||'').trim();
  const envModel=apiKey?model:(process.env.GEMINI_API_KEY?(process.env.GEMINI_MODEL||'gemini-3.5-flash-lite'):model);
@@ -407,6 +409,208 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   }
   return out;
  };
+ const isValidArchiveId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{4,80}$/.test(id);
+ const isArchiveOwnedBy=(row,account,accountKey)=>Boolean(row&&(row.user_id===account.id||(accountKey&&row.account_key===accountKey)));
+ const sanitizeArchiveSubmissions=rawList=>{
+  if(!Array.isArray(rawList))return [];
+  const out=[];
+  for(const raw of rawList.slice(0,60)){
+   if(!raw||typeof raw!=='object'||Array.isArray(raw))continue;
+   const id=text(raw.id,80);
+   const name=text(raw.name,60);
+   if(!id||!name)continue;
+   const answers={};
+   if(raw.answers&&typeof raw.answers==='object'&&!Array.isArray(raw.answers)){
+    for(const [k,v] of Object.entries(raw.answers).slice(0,60)){
+     const qk=text(k,60);if(!qk)continue;
+     if(typeof v==='number'&&Number.isInteger(v))answers[qk]=v;
+     else if(typeof v==='string')answers[qk]=v.slice(0,6000);
+    }
+   }
+   const essays={};
+   if(raw.essays&&typeof raw.essays==='object'&&!Array.isArray(raw.essays)){
+    for(const [k,v] of Object.entries(raw.essays).slice(0,20)){
+     const qk=text(k,60);
+     if(qk&&typeof v==='string'&&v.trim())essays[qk]=v.trim().slice(0,6000);
+    }
+   }
+   const essayGrades={};
+   if(raw.essayGrades&&typeof raw.essayGrades==='object'&&!Array.isArray(raw.essayGrades)){
+    for(const [k,v] of Object.entries(raw.essayGrades).slice(0,20)){
+     const qk=text(k,60);
+     if(!qk||!v||typeof v!=='object'||Array.isArray(v))continue;
+     const scoreNum=Number(v.score);
+     if(!Number.isFinite(scoreNum))continue;
+     essayGrades[qk]={
+      score:Number(Math.max(0,Math.min(10,scoreNum)).toFixed(2)),
+      comment:text(v.comment??'',2000),
+      gradedAt:Number.isFinite(Number(v.gradedAt))?Math.round(Number(v.gradedAt)):Date.now(),
+     };
+    }
+   }
+   const essayReviews={};
+   if(raw.essayReviews&&typeof raw.essayReviews==='object'&&!Array.isArray(raw.essayReviews)){
+    for(const [k,v] of Object.entries(raw.essayReviews).slice(0,20)){
+     const qk=text(k,60);
+     if(!qk||!v||typeof v!=='object'||Array.isArray(v))continue;
+     const entry={
+      text:typeof v.text==='string'?v.text.slice(0,2500):'',
+      at:Number.isFinite(Number(v.at))?Math.round(Number(v.at)):Date.now(),
+      ...(typeof v.model==='string'?{model:v.model.slice(0,80)}:{}),
+      ...(typeof v.provider==='string'?{provider:v.provider.slice(0,40)}:{}),
+     };
+     if(v.aiEstimate&&typeof v.aiEstimate==='object'&&!Array.isArray(v.aiEstimate)){
+      const ae=v.aiEstimate;
+      entry.aiEstimate={
+       ...(Number.isFinite(Number(ae.percent))?{percent:Math.round(Number(ae.percent))}:{}),
+       ...(Number.isFinite(Number(ae.likelihoodPercent))?{likelihoodPercent:Math.round(Number(ae.likelihoodPercent))}:{}),
+       ...(typeof ae.level==='string'?{level:ae.level.slice(0,60)}:{}),
+       ...(typeof ae.confidence==='string'?{confidence:ae.confidence.slice(0,40)}:{}),
+       ...(typeof ae.summary==='string'?{summary:ae.summary.slice(0,500)}:{}),
+       ...(Array.isArray(ae.signals)?{signals:ae.signals.slice(0,6).map(x=>String(x).slice(0,200))}:{}),
+       ...(Array.isArray(ae.humanSignals)?{humanSignals:ae.humanSignals.slice(0,6).map(x=>String(x).slice(0,200))}:{}),
+       ...(typeof ae.note==='string'?{note:ae.note.slice(0,400)}:{}),
+      };
+     }
+     if(v.voiceMirror&&typeof v.voiceMirror==='object'&&!Array.isArray(v.voiceMirror)){
+      const vm=v.voiceMirror;
+      entry.voiceMirror={
+       source:vm.source==='hybrid_ai'?'hybrid_ai':'local',
+       clicheRiskScore:Number.isFinite(Number(vm.clicheRiskScore))?Math.round(Number(vm.clicheRiskScore)):0,
+       riskLevel:['low','medium','high'].includes(vm.riskLevel)?vm.riskLevel:'low',
+       aiLikelihoodPercent:Number.isFinite(Number(vm.aiLikelihoodPercent))?Math.round(Number(vm.aiLikelihoodPercent)):0,
+       aiVerdict:typeof vm.aiVerdict==='string'?vm.aiVerdict.slice(0,120):'',
+       aiConfidence:typeof vm.aiConfidence==='string'?vm.aiConfidence.slice(0,60):'',
+       summary:typeof vm.summary==='string'?vm.summary.slice(0,600):'',
+       ...(vm.aiCriteria&&typeof vm.aiCriteria==='object'?{aiCriteria:vm.aiCriteria}:{}),
+       ...(Array.isArray(vm.rewriteTips)?{rewriteTips:vm.rewriteTips.slice(0,5).map(t=>String(t).slice(0,250))}:{}),
+       ...(Array.isArray(vm.sentences)?{
+        sentences:vm.sentences.slice(0,45).map(s=>({
+         text:String(s?.text??'').slice(0,400),
+         index:Number.isFinite(Number(s?.index))?Number(s.index):0,
+         tag:['cliche','ai_template','generic','authentic'].includes(s?.tag)?s.tag:'generic',
+         reasons:Array.isArray(s?.reasons)?s.reasons.slice(0,3).map(r=>String(r).slice(0,160)):[],
+         matchedPhrases:Array.isArray(s?.matchedPhrases)?s.matchedPhrases.slice(0,4).map(p=>String(p).slice(0,80)):[],
+         ...(typeof s?.suggestion==='string'?{suggestion:s.suggestion.slice(0,240)}:{}),
+        })),
+       }:{}),
+       metrics:vm.metrics&&typeof vm.metrics==='object'?vm.metrics:{},
+       ...(vm.formulaSteps&&typeof vm.formulaSteps==='object'?{formulaSteps:vm.formulaSteps}:{}),
+      };
+     }
+     essayReviews[qk]=entry;
+    }
+   }
+   const gradeVals=Object.values(essayGrades).map(g=>g.score).filter(n=>Number.isFinite(n));
+   const essayScore=gradeVals.length?Number((gradeVals.reduce((a,b)=>a+b,0)/gradeVals.length).toFixed(2)):(Number.isFinite(Number(raw.essayScore))?Number(Number(raw.essayScore).toFixed(2)):null);
+   out.push({
+    id,
+    name,
+    className:text(raw.className??'',20),
+    submitted:Boolean(raw.submitted||Object.keys(answers).length||Object.keys(essays).length),
+    submittedAt:Number.isFinite(Number(raw.submittedAt))&&Number(raw.submittedAt)>0?Math.round(Number(raw.submittedAt)):null,
+    autoSubmitted:Boolean(raw.autoSubmitted),
+    score:raw.score===null||raw.score===undefined?null:(Number.isFinite(Number(raw.score))?Number(Number(raw.score).toFixed(2)):null),
+    essayScore,
+    answers,
+    essays,
+    essayGrades,
+    essayReviews,
+    violationsCount:Number.isFinite(Number(raw.violationsCount))&&Number(raw.violationsCount)>0?Math.min(500,Math.round(Number(raw.violationsCount))):0,
+   });
+  }
+  return out;
+ };
+ const sanitizeRoomArchive=(raw,fallbackNow=Date.now(),requireValidId=false)=>{
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const rawId=text(raw.id,80);
+  if(rawId&&!isValidArchiveId(rawId))return null;
+  if(requireValidId&&!rawId)return null;
+  const id=rawId||'ra-'+crypto.randomBytes(8).toString('hex');
+  const title=text(raw.title,140);
+  if(!title)return null;
+  const roomCode=text(raw.roomCode??raw.code??'',12).replace(/[^0-9A-Za-z_-]/g,'');
+  const workId=raw.workId&&content.some(w=>w.id===raw.workId)?raw.workId:'custom';
+  const workTitle=text(raw.workTitle??title,140)||title;
+  const customPassage=text(raw.customPassage??'',12000);
+  const roomStatus=['waiting','active','closed'].includes(raw.roomStatus)?raw.roomStatus:'closed';
+  const durationMinutes=Number.isInteger(raw.durationMinutes)&&raw.durationMinutes>=1&&raw.durationMinutes<=180?raw.durationMinutes:null;
+  let questions=[];
+  if(Array.isArray(raw.questions)&&raw.questions.length>0){
+   try{questions=validateQuiz(raw.questions);}catch{questions=[];}
+  }
+  const submissions=sanitizeArchiveSubmissions(raw.submissions);
+  const updatedAt=Number.isFinite(Number(raw.updatedAt))&&Number(raw.updatedAt)>0?Math.min(Math.round(Number(raw.updatedAt)),fallbackNow+60000):fallbackNow;
+  const createdAt=Number.isFinite(Number(raw.createdAt))&&Number(raw.createdAt)>0?Math.min(updatedAt,Math.round(Number(raw.createdAt))):updatedAt;
+  return {id,roomCode,title,workId,workTitle,customPassage,roomStatus,durationMinutes,questions,submissions,createdAt,updatedAt};
+ };
+ const listRoomArchives=account=>{
+  const accountKey=auth.stableAccountKey(account);
+  const rows=db.prepare("SELECT data_json FROM teacher_room_archives WHERE deleted_at IS NULL AND (user_id=? OR (account_key<>'' AND account_key=?)) ORDER BY updated_at DESC").all(account.id,accountKey);
+  const items=[];
+  for(const r of rows){
+   try{
+    const parsed=JSON.parse(r.data_json);
+    if(parsed&&typeof parsed==='object')items.push(parsed);
+   }catch{}
+  }
+  return items;
+ };
+ const listRoomArchiveTombstones=account=>{
+  const accountKey=auth.stableAccountKey(account);
+  const rows=db.prepare("SELECT id,deleted_at FROM teacher_room_archives WHERE deleted_at IS NOT NULL AND (user_id=? OR (account_key<>'' AND account_key=?))").all(account.id,accountKey);
+  const out={};
+  for(const r of rows){
+   if(r.id&&typeof r.deleted_at==='number'&&r.deleted_at>0)out[r.id]=r.deleted_at;
+  }
+  return out;
+ };
+ const syncLiveRoomToTeacherArchive=room=>{
+  if(!room||!room.creatorUserId||!room.archiveId||!isValidArchiveId(room.archiveId))return;
+  const work=content.find(w=>w.id===room.workId)??null;
+  const quiz=roomQuiz(room);
+  const now=Date.now();
+  const existing=db.prepare('SELECT user_id,account_key,deleted_at FROM teacher_room_archives WHERE id=?').get(room.archiveId);
+  if(existing&&existing.deleted_at!==null)return;
+  const submissions=(room.members??[]).filter(m=>m.role!=='teacher').map(m=>({
+   id:m.id,
+   name:m.name,
+   className:m.className??'',
+   submitted:Boolean(m.answers),
+   submittedAt:m.submittedAt??null,
+   autoSubmitted:Boolean(m.autoSubmitted),
+   score:m.score??null,
+   essayScore:calcEssayScore(m),
+   answers:m.answers??{},
+   essays:m.essays??{},
+   essayGrades:m.essayGrades??{},
+   essayReviews:m.essayReviews??{},
+   violationsCount:(m.violations??[]).length,
+  }));
+  const snapshot=sanitizeRoomArchive({
+   id:room.archiveId,
+   roomCode:room.code,
+   title:room.title||room.customTitle||work?.title||`Phòng ${room.code}`,
+   workId:room.workId||'custom',
+   workTitle:work?work.title:(room.customTitle||room.title||'Tài liệu / Đề bài riêng'),
+   customPassage:room.customPassage??'',
+   roomStatus:room.status,
+   durationMinutes:room.durationMinutes??null,
+   questions:quiz,
+   submissions,
+   createdAt:room.created??now,
+   updatedAt:now,
+  },now,true);
+  if(!snapshot)return;
+  const accountKey=room.creatorAccountKey||'';
+  if(!existing){
+   db.prepare('INSERT INTO teacher_room_archives(id,user_id,account_key,room_code,title,data_json,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,NULL)')
+    .run(snapshot.id,room.creatorUserId,accountKey,snapshot.roomCode,snapshot.title,JSON.stringify(snapshot),snapshot.createdAt,snapshot.updatedAt);
+  }else{
+   db.prepare('UPDATE teacher_room_archives SET account_key=CASE WHEN account_key=\'\' THEN ? ELSE account_key END,room_code=?,title=?,data_json=?,updated_at=? WHERE id=? AND deleted_at IS NULL')
+    .run(accountKey,snapshot.roomCode,snapshot.title,JSON.stringify(snapshot),snapshot.updatedAt,snapshot.id);
+  }
+ };
  const userIn=(room,req)=>{
   const token=(req.headers.authorization??'').replace(/^Bearer /,'');
   const member=room.members.find(m=>m.token===token);
@@ -473,6 +677,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    })
    :[];
   return {code:room.code,title:room.title,workId:room.workId,workTitle:work?work.title:(room.customTitle||'Tài liệu / Đề bài riêng'),customPassage:room.customPassage??'',status:room.status,role:member.role,
+   ...(teacher&&room.archiveId?{archiveId:room.archiveId}:{}),
    durationMinutes:room.durationMinutes??null,
    shuffleQuestions:!!room.shuffleQuestions,
    startedAt:room.startedAt??null,
@@ -689,10 +894,10 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    if(req.method==='POST'){
     if(!(req.headers['content-type']??'').startsWith('application/json'))fail(415,'Cần nội dung JSON.');
     const chunks=[];let size=0;
-     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/teacher/question-banks')?1200000:url.pathname==='/api/progress'?500000:url.pathname.startsWith('/api/rooms')?700000:250000;
+     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/teacher/room-archives')?2500000:url.pathname.startsWith('/api/teacher/question-banks')?1200000:url.pathname==='/api/progress'?500000:url.pathname.startsWith('/api/rooms')?700000:250000;
      const bearer=(req.headers.authorization??'').replace(/^Bearer /,'');
      const aiPaths=['/api/tutor','/api/teacher/quiz-draft','/api/exam/generate','/api/exam/grade','/api/writing/handwriting-review','/api/writing/inline-review'];
-     const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete','/api/teacher/question-banks/sync'];
+     const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete','/api/teacher/question-banks/sync','/api/teacher/room-archives','/api/teacher/room-archives/delete','/api/teacher/room-archives/sync'];
      if(authPaths.includes(url.pathname))auth.user(bearer);
      else if(aiPaths.includes(url.pathname)&&(bearer||!effectiveAllowGuestAi(runtimeSettings())))auth.user(bearer);
      for await(const chunk of req){size+=chunk.length;if(size>bodyLimit)fail(413,'Nội dung quá dài.');chunks.push(chunk);}
@@ -846,6 +1051,87 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       throw err;
      }
      return send(200,{items:listBankItems(account),deletedIds:listBankTombstones(account)});
+    }
+    if(req.method==='GET'&&url.pathname==='/api/teacher/room-archives'){
+     const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     return send(200,{items:listRoomArchives(account),deletedIds:listRoomArchiveTombstones(account)});
+    }
+    if(req.method==='POST'&&url.pathname==='/api/teacher/room-archives'){
+     const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
+     limit('room-arch-save:'+account.id,120,3600000);
+     const now=Date.now();
+     const archive=sanitizeRoomArchive(body,now,false);
+     if(!archive)fail(400,'Dữ liệu lưu trữ phòng học & bài học sinh không hợp lệ.');
+     const row=db.prepare('SELECT id,user_id,account_key,created_at,updated_at FROM teacher_room_archives WHERE id=?').get(archive.id);
+     if(row){
+      if(!isArchiveOwnedBy(row,account,accountKey))fail(404,'Không tìm thấy hồ sơ phòng học trong tài khoản của bạn.');
+      const nextItem={...archive,createdAt:row.created_at,updatedAt:Math.max(archive.updatedAt,now)};
+      db.prepare('UPDATE teacher_room_archives SET user_id=?,account_key=?,room_code=?,title=?,data_json=?,updated_at=?,deleted_at=NULL WHERE id=?')
+       .run(account.id,accountKey,nextItem.roomCode,nextItem.title,JSON.stringify(nextItem),nextItem.updatedAt,nextItem.id);
+     }else{
+      db.prepare('INSERT INTO teacher_room_archives(id,user_id,account_key,room_code,title,data_json,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,NULL)')
+       .run(archive.id,account.id,accountKey,archive.roomCode,archive.title,JSON.stringify(archive),archive.createdAt,archive.updatedAt);
+     }
+     const items=listRoomArchives(account);
+     return send(200,{id:archive.id,item:items.find(x=>x.id===archive.id)??null,items,deletedIds:listRoomArchiveTombstones(account)});
+    }
+    if(req.method==='POST'&&url.pathname==='/api/teacher/room-archives/delete'){
+     const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
+     const id=text(body.id,80);
+     if(!id||!isValidArchiveId(id))fail(400,'Thiếu mã hồ sơ phòng học cần xóa.');
+     const now=Date.now();
+     const resDel=db.prepare("UPDATE teacher_room_archives SET deleted_at=?,updated_at=?,account_key=? WHERE id=? AND deleted_at IS NULL AND (user_id=? OR (account_key<>'' AND account_key=?))")
+      .run(now,now,accountKey,id,account.id,accountKey);
+     if(!resDel.changes)fail(404,'Không tìm thấy hồ sơ phòng học cần xóa.');
+     return send(200,{ok:true,id,deletedAt:now,items:listRoomArchives(account),deletedIds:listRoomArchiveTombstones(account)});
+    }
+    if(req.method==='POST'&&url.pathname==='/api/teacher/room-archives/sync'){
+     const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     const accountKey=auth.stableAccountKey(account);
+     limit('room-arch-sync:'+account.id,120,3600000);
+     const now=Date.now();
+     const incomingDeleted=(body.deletedIds&&typeof body.deletedIds==='object'&&!Array.isArray(body.deletedIds))?body.deletedIds:{};
+     const incomingItems=Array.isArray(body.items)?body.items.slice(0,80):[];
+     db.exec('BEGIN IMMEDIATE');
+     try{
+      for(const [rawId,rawDelAt] of Object.entries(incomingDeleted)){
+       const id=text(rawId,80);
+       const delAt=Number(rawDelAt);
+       if(!isValidArchiveId(id)||!Number.isFinite(delAt)||delAt<=0)continue;
+       const clampedDel=Math.min(Math.round(delAt),now+60000);
+       const existing=db.prepare('SELECT id,user_id,account_key,updated_at,deleted_at FROM teacher_room_archives WHERE id=?').get(id);
+       if(existing){
+        if(!isArchiveOwnedBy(existing,account,accountKey))continue;
+        if(clampedDel>=existing.updated_at&&(existing.deleted_at===null||clampedDel>existing.deleted_at)){
+         db.prepare('UPDATE teacher_room_archives SET deleted_at=?,updated_at=?,account_key=? WHERE id=?').run(clampedDel,Math.max(existing.updated_at,clampedDel),accountKey,id);
+        }
+       }else{
+        db.prepare("INSERT INTO teacher_room_archives(id,user_id,account_key,room_code,title,data_json,created_at,updated_at,deleted_at) VALUES(?,?,?,'','','{}',?,?,?)").run(id,account.id,accountKey,clampedDel,clampedDel,clampedDel);
+       }
+      }
+      for(const rawItem of incomingItems){
+       const candidate=sanitizeRoomArchive(rawItem,now,true);
+       if(!candidate)continue;
+       const inTomb=Number(incomingDeleted[candidate.id]);
+       const existing=db.prepare('SELECT id,user_id,account_key,created_at,updated_at,deleted_at FROM teacher_room_archives WHERE id=?').get(candidate.id);
+       const tombAt=Math.max(Number.isFinite(inTomb)&&inTomb>0?Math.min(Math.round(inTomb),now+60000):0,existing?.deleted_at??0);
+       if(tombAt>=candidate.updatedAt)continue;
+       if(!existing){
+        db.prepare('INSERT INTO teacher_room_archives(id,user_id,account_key,room_code,title,data_json,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,NULL)')
+         .run(candidate.id,account.id,accountKey,candidate.roomCode,candidate.title,JSON.stringify(candidate),candidate.createdAt,candidate.updatedAt);
+       }else if(isArchiveOwnedBy(existing,account,accountKey)&&(existing.deleted_at!==null||candidate.updatedAt>existing.updated_at)){
+        db.prepare('UPDATE teacher_room_archives SET user_id=?,account_key=?,room_code=?,title=?,data_json=?,updated_at=?,deleted_at=NULL WHERE id=?')
+         .run(account.id,accountKey,candidate.roomCode,candidate.title,JSON.stringify(candidate),candidate.updatedAt,candidate.id);
+       }
+      }
+      db.exec('COMMIT');
+     }catch(err){
+      try{db.exec('ROLLBACK');}catch{}
+      throw err;
+     }
+     return send(200,{items:listRoomArchives(account),deletedIds:listRoomArchiveTombstones(account)});
     }
     if(req.method==='POST'&&url.pathname==='/api/exam/generate'){
      const s=runtimeSettings();
@@ -1315,10 +1601,11 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
     const shuffleQuestions=Boolean(body.shuffleQuestions);
     const member={id:secret(),token:secret(),role:'teacher',name:text(body.name,40)||'Giáo viên'};
-    const room={code,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,creatorUserId:creator?.id??null,...(isCustomRoom?{customTitle,customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created:Date.now()};
+    const created=Date.now();
+    const room={code,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,creatorUserId:creator?.id??null,creatorAccountKey:creator?auth.stableAccountKey(creator):null,archiveId:creator?`ra-${code}-${created}`:null,...(isCustomRoom?{customTitle,customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created};
     const sRoom=runtimeSettings();
     if(creator&&!effectiveAllowGuestAi(sRoom)&&!effectiveOpenFeatures(sRoom)&&!entitlementsFor(budget,creator.id).unlimitedManualRooms)freePermit=freeAccess.reserve(creator.id,'room');
-    putRoom(room);if(freePermit)freeAccess.finish(freePermit);freePermit=null;return send(201,{...view(room,member),token:member.token});
+    putRoom(room);syncLiveRoomToTeacherArchive(room);if(freePermit)freeAccess.finish(freePermit);freePermit=null;return send(201,{...view(room,member),token:member.token});
    }
    const match=url.pathname.match(/^\/api\/rooms\/(\d{6})(?:\/(join|start|close|answer|messages|questions|violation|essay-review|grade-essay))?$/);
    if(match){
@@ -1340,7 +1627,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      room.questions=validateQuiz(body.questions);
      if(room.workId==='custom'&&typeof body.customTitle==='string'&&text(body.customTitle,120))room.customTitle=text(body.customTitle,120);
      if(typeof body.customPassage==='string')room.customPassage=text(body.customPassage,12000);
-     putRoom(room);return send(200,view(room,member));
+     putRoom(room);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
     }
     if(['start','close'].includes(action)&&req.method==='POST'){
      if(member.role!=='teacher')fail(403,'Chỉ giáo viên được điều khiển hoạt động.');
@@ -1355,7 +1642,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       room.status='closed';
       room.closedAt=Date.now();
      }
-     putRoom(room);return send(200,view(room,member));
+     putRoom(room);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
     }
     if(action==='answer'&&req.method==='POST'){
      if(member.role!=='student')fail(403,'Giáo viên không nộp bài học sinh.');
@@ -1411,6 +1698,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      member.score=mcqs.length?mcqs.filter(q=>q.answer===member.answers[q.id]).length:null;
      member.submittedAt=Date.now();
      putRoom(room);
+     syncLiveRoomToTeacherArchive(room);
      return send(200,view(room,member));
     }
     if(action==='grade-essay'&&req.method==='POST'){
@@ -1429,6 +1717,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      student.essayGrades=student.essayGrades??{};
      student.essayGrades[q.id]={score,comment,gradedAt:Date.now()};
      putRoom(room);
+     syncLiveRoomToTeacherArchive(room);
      return send(200,{grade:student.essayGrades[q.id],room:view(room,member)});
     }
     if(action==='violation'&&req.method==='POST'){
@@ -1539,6 +1828,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       latestStudent.essayReviews[q.id]=reviewEntry;
       updatedTeacher=updatedRoom.members.find(m=>m.id===member.id)??member;
       putRoom(updatedRoom);
+      syncLiveRoomToTeacherArchive(updatedRoom);
       db.exec('COMMIT');
      }catch(e){
       try{db.exec('ROLLBACK');}catch{}
