@@ -94,10 +94,15 @@ function parseWordXml(source, { isNotes = false } = {}) {
     return lines.join('\n');
   };
 
-  const flushBodyPara = () => {
+  const flushBodyPara = ({ preserveBlank = false } = {}) => {
     const formatted = formatParagraphParts(bodyParaParts);
     bodyParaParts = [];
-    if (formatted) out.push(formatted);
+    if (formatted) {
+      out.push(formatted);
+    } else if (preserveBlank && out.length > 0 && out.at(-1) !== '') {
+      // Preserve intentional empty <w:p/> spacing (e.g., stanza breaks in poetry) without adding blanks between table rows.
+      out.push('');
+    }
   };
 
   for (const match of source.matchAll(tagRe)) {
@@ -213,12 +218,13 @@ function parseWordXml(source, { isNotes = false } = {}) {
           if (para) topRow.cellParas.push(para);
         }
       } else if (isClose || isSelfClosing) {
-        flushBodyPara();
+        flushBodyPara({ preserveBlank: true });
       }
     }
   }
 
   flushBodyPara();
+  while (out.length && out.at(-1) === '') out.pop();
   return out.join('\n');
 }
 

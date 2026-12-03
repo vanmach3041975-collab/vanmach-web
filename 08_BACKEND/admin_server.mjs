@@ -35,6 +35,9 @@ export function createAdminServer({
   const db = new DatabaseSync(dbPath);
   db.exec(
     'PRAGMA journal_mode=WAL;'
+    + 'PRAGMA busy_timeout=5000;'
+    + 'PRAGMA synchronous=NORMAL;'
+    + 'PRAGMA temp_store=MEMORY;'
     + 'CREATE TABLE IF NOT EXISTS rooms(code TEXT PRIMARY KEY, data TEXT NOT NULL);'
     + 'CREATE TABLE IF NOT EXISTS usage(bucket TEXT PRIMARY KEY, count INTEGER NOT NULL);'
     + 'CREATE TABLE IF NOT EXISTS user_progress(user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);'
