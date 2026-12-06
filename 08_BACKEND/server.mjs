@@ -108,11 +108,14 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   +'PRAGMA temp_store=MEMORY;'
   +'CREATE TABLE IF NOT EXISTS rooms(code TEXT PRIMARY KEY, data TEXT NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS usage(bucket TEXT PRIMARY KEY, count INTEGER NOT NULL);'
-  +'CREATE TABLE IF NOT EXISTS user_progress(user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);'
+  +'CREATE TABLE IF NOT EXISTS user_progress(user_id TEXT PRIMARY KEY, account_key TEXT NOT NULL DEFAULT \'\', data TEXT NOT NULL, updated_at INTEGER NOT NULL);'
   +'CREATE TABLE IF NOT EXISTS question_banks(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL, work_id TEXT, grade INTEGER, custom_passage TEXT NOT NULL DEFAULT \'\', questions_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);'
   +'CREATE TABLE IF NOT EXISTS teacher_room_archives(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, account_key TEXT NOT NULL DEFAULT \'\', room_code TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);'
  );
  {
+  const upCols=new Set(db.prepare('PRAGMA table_info(user_progress)').all().map(c=>c.name));
+  if(!upCols.has('account_key'))db.exec("ALTER TABLE user_progress ADD COLUMN account_key TEXT NOT NULL DEFAULT ''");
+  db.exec('CREATE INDEX IF NOT EXISTS up_account_key_idx ON user_progress(account_key)');
   const cols=new Set(db.prepare('PRAGMA table_info(question_banks)').all().map(c=>c.name));
   if(!cols.has('account_key'))db.exec("ALTER TABLE question_banks ADD COLUMN account_key TEXT NOT NULL DEFAULT ''");
   if(!cols.has('custom_passage'))db.exec("ALTER TABLE question_banks ADD COLUMN custom_passage TEXT NOT NULL DEFAULT ''");
@@ -335,7 +338,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
    }
   }
-  const examHistory=Array.isArray(raw.examHistory)?raw.examHistory.slice(0,40).map(item=>{
+  const examHistory=Array.isArray(raw.examHistory)?raw.examHistory.slice(0,120).map(item=>{
    if(!item||typeof item!=='object'||Array.isArray(item))return null;
    const total=Number(item.totalScore);
    const max=Number(item.maxScore);
@@ -362,7 +365,11 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   const rawBestStreak=Number(raw.bestLoginStreak);
   const bestLoginStreak=Math.max(loginStreak,Number.isFinite(rawBestStreak)&&rawBestStreak>=0?Math.min(10000,Math.round(rawBestStreak)):0);
   const lastLoginDate=typeof raw.lastLoginDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(raw.lastLoginDate.trim())?raw.lastLoginDate.trim():'';
+  const streakDates=Array.isArray(raw.streakDates)?[...new Set(raw.streakDates.filter(x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.trim())).map(x=>x.trim()))].sort().slice(-120):[];
   const celebratedStreakMilestones=Array.isArray(raw.celebratedStreakMilestones)?[...new Set(raw.celebratedStreakMilestones.map(x=>Number(x)).filter(x=>x===10||x===50||x===100))].sort((a,b)=>a-b):[];
+  const cleanName=typeof raw.name==='string'?text(raw.name,60):'';
+  const rawProfileTs=Number(raw.profileUpdatedAt);
+  const profileUpdatedAt=Number.isFinite(rawProfileTs)&&rawProfileTs>0?Math.round(rawProfileTs):0;
   let cardDuel=null;
   if(raw.cardDuel&&typeof raw.cardDuel==='object'&&!Array.isArray(raw.cardDuel)){
    const cd=raw.cardDuel;
@@ -419,10 +426,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    ?[...new Set(raw.learnedGenreCards.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,80)))].slice(0,100)
    :[];
   return {
+   ...(cleanName?{name:cleanName}:{}),
    ...(grade!==null?{grade}:{}),
    className:text(raw.className,30),
    role:(raw.role==='Giáo viên'||raw.role==='teacher')?'Giáo viên':'Học sinh',
    school:text(raw.school,80),
+   ...(profileUpdatedAt>0?{profileUpdatedAt}:{}),
    ...(typeof raw.textScale==='number'&&Number.isFinite(raw.textScale)?{textScale:Math.max(0.9,Math.min(1.3,Number(raw.textScale.toFixed(2))))}:{}),
    ...(typeof raw.animations==='boolean'?{animations:raw.animations}:{}),
    ...(['auto','full','lite'].includes(raw.performanceMode)?{performanceMode:raw.performanceMode}:{}),
@@ -441,10 +450,153 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    loginStreak,
    bestLoginStreak,
    lastLoginDate,
+   ...(streakDates.length?{streakDates}:{}),
    celebratedStreakMilestones,
    ...(cardDuel?{cardDuel}:{}),
    ...(crossword?{crossword}:{}),
   };
+ };
+ const shiftDayIso=(dayStr,delta)=>{
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dayStr||''))return '';
+  const [y,m,d]=dayStr.split('-').map(Number);
+  const dt=new Date(Date.UTC(y,m-1,d+delta));
+  return `${String(dt.getUTCFullYear()).padStart(4,'0')}-${String(dt.getUTCMonth()+1).padStart(2,'0')}-${String(dt.getUTCDate()).padStart(2,'0')}`;
+ };
+ const expandProgressStreakDates=p=>{
+  const set=new Set(Array.isArray(p?.streakDates)?p.streakDates.filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)):[]);
+  const last=typeof p?.lastLoginDate==='string'?p.lastLoginDate:'';
+  const count=Math.min(120,Math.max(0,Number(p?.loginStreak)||0));
+  if(/^\d{4}-\d{2}-\d{2}$/.test(last)&&count>0){
+   for(let i=0;i<count;i++)set.add(shiftDayIso(last,-i));
+  }
+  return [...set].filter(Boolean).sort().slice(-120);
+ };
+ const mergeServerProgress=(existing,incoming,rawIncoming={})=>{
+  if(!existing||typeof existing!=='object')return incoming;
+  const out={...existing};
+  const incTs=Number(incoming.profileUpdatedAt)||0;
+  const extTs=Number(existing.profileUpdatedAt)||0;
+  const preferInc=incTs>=extTs;
+
+  if(incoming.name&&(preferInc||!out.name||out.name==='Bạn'))out.name=incoming.name;
+  if(incoming.grade!==undefined&&(preferInc||out.grade===undefined))out.grade=incoming.grade;
+  if(rawIncoming.className!==undefined&&(preferInc||!out.className))out.className=incoming.className;
+  if(rawIncoming.school!==undefined&&(preferInc||!out.school))out.school=incoming.school;
+  if(rawIncoming.role!==undefined&&(preferInc||!out.role))out.role=incoming.role;
+  if(rawIncoming.dailyGoal!==undefined&&(preferInc||!out.dailyGoal))out.dailyGoal=incoming.dailyGoal;
+  if(incoming.textScale!==undefined&&(preferInc||out.textScale===undefined))out.textScale=incoming.textScale;
+  if(incoming.animations!==undefined&&(preferInc||out.animations===undefined))out.animations=incoming.animations;
+  if(incoming.performanceMode!==undefined&&(preferInc||!out.performanceMode))out.performanceMode=incoming.performanceMode;
+  if(incoming.mapAsList!==undefined&&(preferInc||out.mapAsList===undefined))out.mapAsList=incoming.mapAsList;
+  if(Math.max(incTs,extTs)>0)out.profileUpdatedAt=Math.max(incTs,extTs);
+  if(incoming.lastWork)out.lastWork=incoming.lastWork;
+
+  out.bookmarks=[...new Set([...(existing.bookmarks??[]),...(incoming.bookmarks??[])])].slice(0,200);
+  out.learnedGenreCards=[...new Set([...(existing.learnedGenreCards??[]),...(incoming.learnedGenreCards??[])])].slice(0,100);
+
+  const learned={...(existing.learned??{})};
+  for(const [k,v] of Object.entries(incoming.learned??{})){
+   learned[k]=[...new Set([...(learned[k]??[]),...(Array.isArray(v)?v:[])])].slice(0,60);
+  }
+  out.learned=learned;
+
+  const scores={...(existing.scores??{})};
+  for(const [k,v] of Object.entries(incoming.scores??{})){
+   scores[k]=Math.max(scores[k]??0,Number(v)||0);
+  }
+  out.scores=scores;
+
+  const timelines={...(existing.timelines??{}),...(incoming.timelines??{})};
+  if(Object.keys(timelines).length)out.timelines=timelines;
+
+  const drafts={...(existing.drafts??{})};
+  for(const [k,v] of Object.entries(incoming.drafts??{})){
+   if(typeof v==='string'&&v.length>=(drafts[k]?.length??0))drafts[k]=v;
+  }
+  out.drafts=drafts;
+
+  const outlines={...(existing.outlines??{})};
+  for(const [k,v] of Object.entries(incoming.outlines??{})){
+   const prev=outlines[k]??{intro:'',points:[],evidence:[],conclusion:''};
+   outlines[k]={
+    intro:(v.intro?.length??0)>=prev.intro.length?v.intro:prev.intro,
+    points:[...new Set([...(prev.points??[]),...(v.points??[])])].slice(0,8),
+    evidence:[...new Set([...(prev.evidence??[]),...(v.evidence??[])])].slice(0,12),
+    conclusion:(v.conclusion?.length??0)>=prev.conclusion.length?v.conclusion:prev.conclusion,
+   };
+  }
+  out.outlines=outlines;
+
+  const examMap=new Map();
+  for(const e of [...(existing.examHistory??[]),...(incoming.examHistory??[])]){
+   if(e&&e.id)examMap.set(`${e.id}:${e.at}`,e);
+  }
+  out.examHistory=[...examMap.values()].sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,120);
+
+  const activity={...(existing.activity??{})};
+  for(const [k,v] of Object.entries(incoming.activity??{})){
+   activity[k]=Math.max(activity[k]??0,Number(v)||0);
+  }
+  out.activity=activity;
+
+  // Date-aware streak merge (preserves both historical consecutive runs and explicit higher streaks)
+  const hadExplicitStreakDates=Array.isArray(existing.streakDates)||Array.isArray(incoming.streakDates);
+  const allDates=[...new Set([...expandProgressStreakDates(existing),...expandProgressStreakDates(incoming)])].sort().slice(-120);
+  let trailingRun=0;let longestRun=0;
+  for(let i=0;i<allDates.length;i++){
+   if(i>0&&allDates[i]===shiftDayIso(allDates[i-1],1))trailingRun++;
+   else trailingRun=1;
+   if(trailingRun>longestRun)longestRun=trailingRun;
+  }
+  const latestDate=allDates.length?allDates[allDates.length-1]:(incoming.lastLoginDate||existing.lastLoginDate||'');
+  let mergedStreak=trailingRun;
+  if(incoming.lastLoginDate===latestDate&&(incoming.loginStreak??0)>mergedStreak)mergedStreak=incoming.loginStreak;
+  if(existing.lastLoginDate===latestDate&&(existing.loginStreak??0)>mergedStreak)mergedStreak=existing.loginStreak;
+  if(!latestDate)mergedStreak=Math.max(existing.loginStreak??0,incoming.loginStreak??0);
+
+  out.lastLoginDate=latestDate;
+  out.loginStreak=mergedStreak;
+  out.bestLoginStreak=Math.max(existing.bestLoginStreak??0,incoming.bestLoginStreak??0,longestRun,mergedStreak);
+  if(hadExplicitStreakDates&&allDates.length)out.streakDates=allDates;
+  out.celebratedStreakMilestones=[...new Set([...(existing.celebratedStreakMilestones??[]),...(incoming.celebratedStreakMilestones??[])])].filter(m=>m<=out.bestLoginStreak).sort((a,b)=>a-b);
+
+  if(incoming.cardDuel||existing.cardDuel){
+   const a=existing.cardDuel,b=incoming.cardDuel;
+   if(a&&b){
+    const matchesPlayed=Math.max(a.matchesPlayed??0,b.matchesPlayed??0);
+    const completedWorkIds=[...new Set([...(a.completedWorkIds??[]),...(b.completedWorkIds??[])])].slice(0,120);
+    out.cardDuel={
+     xp:Math.max(a.xp??0,b.xp??0),
+     wins:Math.max(a.wins??0,b.wins??0),
+     losses:Math.max(a.losses??0,b.losses??0),
+     draws:Math.max(a.draws??0,b.draws??0),
+     matchesPlayed,
+     matches:matchesPlayed,
+     bestCombo:Math.max(a.bestCombo??0,b.bestCombo??0),
+     winStreak:Math.max(a.winStreak??0,b.winStreak??0),
+     bestScore:Math.max(a.bestScore??0,b.bestScore??0),
+     unlockedCards:[...new Set([...(a.unlockedCards??[]),...(b.unlockedCards??[])])].slice(0,150),
+     completedWorkIds,
+     playedWorks:completedWorkIds,
+    };
+   }else out.cardDuel=b??a;
+  }
+
+  if(incoming.crossword||existing.crossword){
+   const a=existing.crossword,b=incoming.crossword;
+   if(a&&b){
+    const bestTime=(a.bestTimeSeconds===0)?b.bestTimeSeconds:(b.bestTimeSeconds===0?a.bestTimeSeconds:Math.min(a.bestTimeSeconds,b.bestTimeSeconds));
+    out.crossword={
+     xp:Math.max(a.xp??0,b.xp??0),
+     totalScore:Math.max(a.totalScore??0,b.totalScore??0),
+     puzzlesSolved:Math.max(a.puzzlesSolved??0,b.puzzlesSolved??0),
+     wordsSolved:Math.max(a.wordsSolved??0,b.wordsSolved??0),
+     bestTimeSeconds:bestTime,
+     completedWorkIds:[...new Set([...(a.completedWorkIds??[]),...(b.completedWorkIds??[])])].slice(0,120),
+    };
+   }else out.crossword=b??a;
+  }
+  return out;
  };
  const isValidBankId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{4,60}$/.test(id);
  const isBankOwnedBy=(row,account,accountKey)=>Boolean(row&&(row.user_id===account.id||(accountKey&&row.account_key===accountKey)));
@@ -1145,7 +1297,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    if(req.method==='POST'){
     if(!(req.headers['content-type']??'').startsWith('application/json'))fail(415,'Cần nội dung JSON.');
     const chunks=[];let size=0;
-     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname.startsWith('/api/teacher/question-banks')?16000000:url.pathname.startsWith('/api/teacher/room-archives')?8000000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/rooms')?4500000:url.pathname==='/api/progress'?500000:250000;
+     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname.startsWith('/api/teacher/question-banks')?16000000:url.pathname.startsWith('/api/teacher/room-archives')?8000000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/rooms')?4500000:url.pathname==='/api/progress'?4000000:250000;
      const bearer=(req.headers.authorization??'').replace(/^Bearer /,'');
      const aiPaths=['/api/tutor','/api/teacher/quiz-draft','/api/exam/generate','/api/exam/grade','/api/writing/handwriting-review','/api/writing/inline-review'];
      const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete','/api/teacher/question-banks/sync','/api/teacher/room-archives','/api/teacher/room-archives/delete','/api/teacher/room-archives/sync'];
@@ -1189,16 +1341,37 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
     if(req.method==='GET'&&url.pathname==='/api/progress'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
-     const row=db.prepare('SELECT data,updated_at FROM user_progress WHERE user_id=?').get(account.id);
+     const accountKey=auth.stableAccountKey(account);
+     const row=db.prepare("SELECT data,updated_at FROM user_progress WHERE user_id=? OR (account_key<>'' AND account_key=?) ORDER BY updated_at DESC LIMIT 1").get(account.id,accountKey);
      if(!row)return send(200,{progress:null,updatedAt:0});
      return send(200,{progress:JSON.parse(row.data),updatedAt:row.updated_at});
     }
     if(req.method==='POST'&&url.pathname==='/api/progress'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
-     limit('progress:'+account.id,120,3600000);
-     const progress=sanitizeProgress(body.progress??body);
+     const accountKey=auth.stableAccountKey(account);
+     limit('progress:'+account.id,360,3600000);
+     const rawPayload=body.progress??body;
+     const incoming=sanitizeProgress(rawPayload);
+     const existingRow=db.prepare("SELECT user_id,data,updated_at FROM user_progress WHERE user_id=? OR (account_key<>'' AND account_key=?) ORDER BY updated_at DESC LIMIT 1").get(account.id,accountKey);
+     let progress=incoming;
+     if(existingRow){
+      let existingData=null;
+      try{existingData=JSON.parse(existingRow.data);}catch{}
+      const baseUpdatedAt=Number(body.baseUpdatedAt)||0;
+      if(body.authoritative===true&&baseUpdatedAt>=existingRow.updated_at&&existingData){
+       progress={
+        ...incoming,
+        bestLoginStreak:Math.max(existingData.bestLoginStreak??0,incoming.bestLoginStreak??0,incoming.loginStreak??0),
+       };
+      }else if(existingData){
+       progress=mergeServerProgress(existingData,incoming,rawPayload);
+      }
+     }
      const updatedAt=Date.now();
-     db.prepare('INSERT OR REPLACE INTO user_progress(user_id,data,updated_at) VALUES(?,?,?)').run(account.id,JSON.stringify(progress),updatedAt);
+     db.prepare('INSERT OR REPLACE INTO user_progress(user_id,account_key,data,updated_at) VALUES(?,?,?,?)').run(account.id,accountKey,JSON.stringify(progress),updatedAt);
+     if(existingRow&&existingRow.user_id!==account.id){
+      db.prepare('DELETE FROM user_progress WHERE user_id=?').run(existingRow.user_id);
+     }
      return send(200,{ok:true,updatedAt,progress});
     }
     if(req.method==='GET'&&url.pathname==='/api/teacher/question-banks'){
