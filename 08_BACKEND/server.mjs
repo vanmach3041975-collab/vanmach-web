@@ -47,17 +47,19 @@ import {
   detectObviouslyNonLiteratureText,
   detectWorkFromMessages,
   normalizeEssayReviewResult,
+  normalizePassageFormatting,
   normalizeQuizDraftMode,
   normalizeQuizDraftResult,
   normalizeReadingExam,
   normalizeVoiceMirrorAudit,
   normalizeWritingInlineReview,
+  unescapeMultilineText,
  } from './gemini_adapter.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const gzipAsync=promisify(zlib.gzip);
 const brotliAsync=promisify(zlib.brotliCompress);
-const BROTLI_FAST_OPTS={[zlib.constants.BROTLI_PARAM_QUALITY]:4};
+const BROTLI_FAST_OPTS={[zlib.constants.BROTLI_PARAM_QUALITY]:2};
 const COMPRESSIBLE_EXTS=new Set(['.html','.js','.mjs','.css','.json','.wasm','.ttf','.otf','.svg']);
 const parseAcceptEncoding=header=>{
  const raw=String(header??'').toLowerCase();
@@ -96,7 +98,7 @@ const secret=()=>crypto.randomBytes(24).toString('hex');
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const text=(value,max=100)=>typeof value==='string'?value.trim().slice(0,max):'';
 const mime={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.glb':'model/gltf-binary','.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.wasm':'application/wasm','.ico':'image/x-icon'};
-export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.join(here,'.data'),'vanmach.sqlite'),apiKey=process.env.OPENAI_API_KEY??'',model=process.env.OPENAI_MODEL??'gpt-5-mini',fetchImpl=fetch,authOptions={},webDir=webRoot,allowGuestAi=process.env.NODE_ENV!=='production'&&process.env.VANMACH_ALLOW_GUEST_AI==='1',unlimitedAi=process.env.VANMACH_UNLIMITED_AI!=='0',openFeatures=process.env.VANMACH_OPEN_FEATURES==='1'}={}){
+export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.join(here,'.data'),'vanmach.sqlite'),apiKey=process.env.OPENAI_API_KEY??'',model=process.env.OPENAI_MODEL??'gpt-5-mini',fetchImpl=fetch,authOptions={},webDir=webRoot,allowGuestAi=process.env.NODE_ENV!=='production'&&process.env.VANMACH_ALLOW_GUEST_AI==='1',unlimitedAi=process.env.VANMACH_UNLIMITED_AI!=='0',openFeatures=process.env.VANMACH_OPEN_FEATURES==='1',maxRoomStudents:customMaxRoomStudents}={}){
  if(dbPath!==':memory:')fs.mkdirSync(path.dirname(dbPath),{recursive:true});
  const db=new DatabaseSync(dbPath);
  db.exec(
@@ -209,8 +211,21 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    throw err;
   }
  };
- const maxRoomStudents=Math.max(40,Math.min(200,Number.parseInt(process.env.VANMACH_MAX_ROOM_STUDENTS??'100',10)||100));
+ const maxRoomStudents=Math.max(40,Math.min(300,Number.parseInt(String(customMaxRoomStudents??process.env.VANMACH_MAX_ROOM_STUDENTS??'150'),10)||150));
  const permCache=new Map();
+ const roomMemCache=new Map();
+ const pendingArchiveRooms=new Map();
+ const pendingArchiveTimers=new Map();
+ let dbClosed=false;
+ const cacheRoomInMem=room=>{
+  if(!room?.code)return;
+  if(roomMemCache.has(room.code))roomMemCache.delete(room.code);
+  else if(roomMemCache.size>=150){
+   const oldest=roomMemCache.keys().next().value;
+   if(oldest!==undefined)roomMemCache.delete(oldest);
+  }
+  roomMemCache.set(room.code,room);
+ };
  const seededPerm=(seedStr,len)=>{
   const cacheKey=`${seedStr}|${len}`;
   const hit=permCache.get(cacheKey);
@@ -221,7 +236,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    const j=h.readUInt32BE(0)%(i+1);
    [arr[i],arr[j]]=[arr[j],arr[i]];
   }
-  if(permCache.size>=4000){
+  if(permCache.size>=6000){
    const firstKey=permCache.keys().next().value;
    if(firstKey!==undefined)permCache.delete(firstKey);
   }
@@ -239,6 +254,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     try{
      const parsed=JSON.parse(r.data);
      if(typeof parsed?.created==='number'&&now-parsed.created>86400000){
+      roomMemCache.delete(r.code);
       db.prepare('DELETE FROM rooms WHERE code=?').run(r.code);
      }
     }catch{}
@@ -248,21 +264,30 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
  const putRoom=room=>{
   room.version=(Number.isInteger(room.version)?room.version:0)+1;
   db.prepare('INSERT OR REPLACE INTO rooms VALUES(?,?)').run(room.code,JSON.stringify(room));
+  cacheRoomInMem(room);
  };
  const syncRoomTimer=room=>{
-  if(room.status==='active'&&room.endsAt&&Date.now()>=room.endsAt+45000){
+  if(room.status==='active'&&room.endsAt&&Date.now()>=room.endsAt+65000){
    room.status='closed';
    room.closedAt=room.endsAt;
    putRoom(room);
+   flushPendingRoomArchives(room.code);
    syncLiveRoomToTeacherArchive(room);
   }
   return room;
  };
- const getRoom=code=>{
-  const row=db.prepare('SELECT data FROM rooms WHERE code=?').get(code);
-  if(!row)fail(404,'Không tìm thấy mã phòng.');
-  const room=JSON.parse(row.data);
-  if(Date.now()-room.created>86400000)fail(410,'Phòng đã hết hạn sau 24 giờ.');
+ const getRoom=(code,{bypassCache=false}={})=>{
+  let room=!bypassCache?roomMemCache.get(code):undefined;
+  if(!room){
+   const row=db.prepare('SELECT data FROM rooms WHERE code=?').get(code);
+   if(!row)fail(404,'Không tìm thấy mã phòng.');
+   room=JSON.parse(row.data);
+   cacheRoomInMem(room);
+  }
+  if(Date.now()-room.created>86400000){
+   roomMemCache.delete(code);
+   fail(410,'Phòng đã hết hạn sau 24 giờ.');
+  }
   return syncRoomTimer(room);
  };
  const calcEssayScore=member=>{
@@ -458,14 +483,29 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     for(const [k,v] of Object.entries(raw.answers).slice(0,60)){
      const qk=text(k,60);if(!qk)continue;
      if(typeof v==='number'&&Number.isInteger(v))answers[qk]=v;
-     else if(typeof v==='string')answers[qk]=v.slice(0,6000);
+     else if(typeof v==='string')answers[qk]=v.replace(/\r\n?/g,'\n').slice(0,15000);
     }
    }
    const essays={};
    if(raw.essays&&typeof raw.essays==='object'&&!Array.isArray(raw.essays)){
     for(const [k,v] of Object.entries(raw.essays).slice(0,20)){
      const qk=text(k,60);
-     if(qk&&typeof v==='string'&&v.trim())essays[qk]=v.trim().slice(0,6000);
+     if(qk&&typeof v==='string'&&v.trim())essays[qk]=v.replace(/\r\n?/g,'\n').trim().slice(0,15000);
+    }
+   }
+   const essayTelemetry={};
+   if(raw.essayTelemetry&&typeof raw.essayTelemetry==='object'&&!Array.isArray(raw.essayTelemetry)){
+    const cleanTNum=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.min(1000000,Math.round(n)):0;};
+    for(const [k,v] of Object.entries(raw.essayTelemetry).slice(0,20)){
+     const qk=text(k,60);
+     if(!qk||!v||typeof v!=='object'||Array.isArray(v))continue;
+     essayTelemetry[qk]={
+      pastedEvents:cleanTNum(v.pastedEvents),
+      pastedChars:cleanTNum(v.pastedChars),
+      maxBurstChars:cleanTNum(v.maxBurstChars),
+      editCount:cleanTNum(v.editCount),
+      activeSeconds:cleanTNum(v.activeSeconds),
+     };
     }
    }
    const essayGrades={};
@@ -490,6 +530,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const entry={
       text:typeof v.text==='string'?v.text.slice(0,2500):'',
       at:Number.isFinite(Number(v.at))?Math.round(Number(v.at)):Date.now(),
+      ...(Number.isFinite(Number(v.suggestedScore))?{suggestedScore:Number(Math.max(0,Math.min(10,Number(v.suggestedScore))).toFixed(2))}:{}),
       ...(typeof v.model==='string'?{model:v.model.slice(0,80)}:{}),
       ...(typeof v.provider==='string'?{provider:v.provider.slice(0,40)}:{}),
      };
@@ -501,35 +542,44 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
        ...(typeof ae.level==='string'?{level:ae.level.slice(0,60)}:{}),
        ...(typeof ae.confidence==='string'?{confidence:ae.confidence.slice(0,40)}:{}),
        ...(typeof ae.summary==='string'?{summary:ae.summary.slice(0,500)}:{}),
-       ...(Array.isArray(ae.signals)?{signals:ae.signals.slice(0,6).map(x=>String(x).slice(0,200))}:{}),
-       ...(Array.isArray(ae.humanSignals)?{humanSignals:ae.humanSignals.slice(0,6).map(x=>String(x).slice(0,200))}:{}),
+       ...(Array.isArray(ae.signals)?{signals:ae.signals.slice(0,6).map(x=>String(x).slice(0,220))}:{}),
+       ...(Array.isArray(ae.humanSignals)?{humanSignals:ae.humanSignals.slice(0,6).map(x=>String(x).slice(0,220))}:{}),
+       ...(ae.criteria&&typeof ae.criteria==='object'&&!Array.isArray(ae.criteria)?{criteria:ae.criteria}:{}),
+       ...(ae.metrics&&typeof ae.metrics==='object'&&!Array.isArray(ae.metrics)?{metrics:ae.metrics}:{}),
        ...(typeof ae.note==='string'?{note:ae.note.slice(0,400)}:{}),
       };
      }
      if(v.voiceMirror&&typeof v.voiceMirror==='object'&&!Array.isArray(v.voiceMirror)){
       const vm=v.voiceMirror;
       entry.voiceMirror={
-       source:vm.source==='hybrid_ai'?'hybrid_ai':'local',
+       analysisTier:vm.analysisTier==='hybrid_ai'||vm.source==='hybrid_ai'?'hybrid_ai':'stylometry_instant',
+       originalityScore:Number.isFinite(Number(vm.originalityScore))?Math.round(Number(vm.originalityScore)):50,
        clicheRiskScore:Number.isFinite(Number(vm.clicheRiskScore))?Math.round(Number(vm.clicheRiskScore)):0,
-       riskLevel:['low','medium','high'].includes(vm.riskLevel)?vm.riskLevel:'low',
-       aiLikelihoodPercent:Number.isFinite(Number(vm.aiLikelihoodPercent))?Math.round(Number(vm.aiLikelihoodPercent)):0,
-       aiVerdict:typeof vm.aiVerdict==='string'?vm.aiVerdict.slice(0,120):'',
-       aiConfidence:typeof vm.aiConfidence==='string'?vm.aiConfidence.slice(0,60):'',
-       summary:typeof vm.summary==='string'?vm.summary.slice(0,600):'',
-       ...(vm.aiCriteria&&typeof vm.aiCriteria==='object'?{aiCriteria:vm.aiCriteria}:{}),
-       ...(Array.isArray(vm.rewriteTips)?{rewriteTips:vm.rewriteTips.slice(0,5).map(t=>String(t).slice(0,250))}:{}),
-       ...(Array.isArray(vm.sentences)?{
-        sentences:vm.sentences.slice(0,45).map(s=>({
-         text:String(s?.text??'').slice(0,400),
-         index:Number.isFinite(Number(s?.index))?Number(s.index):0,
-         tag:['cliche','ai_template','generic','authentic'].includes(s?.tag)?s.tag:'generic',
-         reasons:Array.isArray(s?.reasons)?s.reasons.slice(0,3).map(r=>String(r).slice(0,160)):[],
-         matchedPhrases:Array.isArray(s?.matchedPhrases)?s.matchedPhrases.slice(0,4).map(p=>String(p).slice(0,80)):[],
-         ...(typeof s?.suggestion==='string'?{suggestion:s.suggestion.slice(0,240)}:{}),
-        })),
-       }:{}),
-       metrics:vm.metrics&&typeof vm.metrics==='object'?vm.metrics:{},
-       ...(vm.formulaSteps&&typeof vm.formulaSteps==='object'?{formulaSteps:vm.formulaSteps}:{}),
+       rhythmDiversityScore:Number.isFinite(Number(vm.rhythmDiversityScore))?Math.round(Number(vm.rhythmDiversityScore)):50,
+       evidenceVoiceScore:Number.isFinite(Number(vm.evidenceVoiceScore))?Math.round(Number(vm.evidenceVoiceScore)):30,
+       lexicalDiversity:Number.isFinite(Number(vm.lexicalDiversity))?Number(Number(vm.lexicalDiversity).toFixed(2)):0,
+       burstinessCv:vm.burstinessCv===null||!Number.isFinite(Number(vm.burstinessCv))?null:Number(Number(vm.burstinessCv).toFixed(2)),
+       wordCount:Number.isFinite(Number(vm.wordCount))?Math.round(Number(vm.wordCount)):0,
+       sentenceCount:Number.isFinite(Number(vm.sentenceCount))?Math.round(Number(vm.sentenceCount)):0,
+       ...(Number.isFinite(Number(vm.formulaStepsCount))?{formulaStepsCount:Math.round(Number(vm.formulaStepsCount))}:{}),
+       ...(Array.isArray(vm.formulaStepLabels)?{formulaStepLabels:vm.formulaStepLabels.slice(0,8).map(x=>String(x).slice(0,80))}:{}),
+       verdictLabel:typeof vm.verdictLabel==='string'?vm.verdictLabel.slice(0,160):'',
+       matchedCliches:Array.isArray(vm.matchedCliches)?vm.matchedCliches.slice(0,20).map(x=>String(x).slice(0,120)):[],
+       matchedTransitions:Array.isArray(vm.matchedTransitions)?vm.matchedTransitions.slice(0,20).map(x=>String(x).slice(0,80)):[],
+       voiceStrengths:Array.isArray(vm.voiceStrengths)?vm.voiceStrengths.slice(0,6).map(x=>String(x).slice(0,240)):[],
+       improvementTips:Array.isArray(vm.improvementTips)?vm.improvementTips.slice(0,6).map(x=>String(x).slice(0,240)):[],
+       ...(typeof vm.aiConfidence==='string'?{aiConfidence:vm.aiConfidence.slice(0,40)}:{}),
+       ...(typeof vm.aiSummary==='string'?{aiSummary:vm.aiSummary.slice(0,400)}:{}),
+       ...(vm.aiCriteria&&typeof vm.aiCriteria==='object'&&!Array.isArray(vm.aiCriteria)?{aiCriteria:vm.aiCriteria}:{}),
+       sentences:Array.isArray(vm.sentences)?vm.sentences.slice(0,50).map((s,sIdx)=>({
+        index:Number.isFinite(Number(s?.index))?Number(s.index):sIdx,
+        text:String(s?.text??'').slice(0,450),
+        wordCount:Number.isFinite(Number(s?.wordCount))?Math.round(Number(s.wordCount)):0,
+        tag:['authentic','cliche','ai_like','neutral'].includes(s?.tag)?s.tag:(s?.tag==='ai_template'?'ai_like':'neutral'),
+        matchedPhrases:Array.isArray(s?.matchedPhrases)?s.matchedPhrases.slice(0,8).map(p=>String(p).slice(0,110)):[],
+        reason:typeof s?.reason==='string'?s.reason.slice(0,260):(Array.isArray(s?.reasons)&&s.reasons.length?String(s.reasons[0]).slice(0,260):''),
+        tip:typeof s?.tip==='string'?s.tip.slice(0,260):(typeof s?.suggestion==='string'?s.suggestion.slice(0,260):''),
+       })):[],
       };
      }
      essayReviews[qk]=entry;
@@ -548,6 +598,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     essayScore,
     answers,
     essays,
+    ...(Object.keys(essayTelemetry).length?{essayTelemetry}:{}),
     essayGrades,
     essayReviews,
     violationsCount:Number.isFinite(Number(raw.violationsCount))&&Number(raw.violationsCount)>0?Math.min(500,Math.round(Number(raw.violationsCount))):0,
@@ -599,7 +650,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
   }
   return out;
  };
- const mergeArchiveSubmissions=(existingList,incomingList)=>{
+ const mergeArchiveSubmissions=(existingList,incomingList,incomingIsNewer=true)=>{
   const byId=new Map();
   for(const sub of (existingList??[])){
    if(sub?.id)byId.set(sub.id,sub);
@@ -611,8 +662,22 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     byId.set(inc.id,inc);
     continue;
    }
-   const mergedAnswers={...(prev.answers??{}),...(inc.answers??{})};
-   const mergedEssays={...(prev.essays??{}),...(inc.essays??{})};
+   const prevSubAt=prev.submittedAt??0;
+   const incSubAt=inc.submittedAt??0;
+   const incSubNewer=incSubAt>prevSubAt||(incSubAt===prevSubAt&&incomingIsNewer);
+   const mergedAnswers=incSubNewer
+    ?{...(prev.answers??{}),...(inc.answers??{})}
+    :{...(inc.answers??{}),...(prev.answers??{})};
+   const mergedEssays={...(prev.essays??{})};
+   for(const [qId,txt] of Object.entries(inc.essays??{})){
+    const prevTxt=mergedEssays[qId]??'';
+    if(!prevTxt||incSubNewer||(incSubAt===0&&prevSubAt===0&&txt.length>=prevTxt.length)){
+     mergedEssays[qId]=txt;
+    }
+   }
+   const mergedTelemetry=incSubNewer
+    ?{...(prev.essayTelemetry??{}),...(inc.essayTelemetry??{})}
+    :{...(inc.essayTelemetry??{}),...(prev.essayTelemetry??{})};
    const mergedGrades={...(prev.essayGrades??{})};
    for(const [qId,g] of Object.entries(inc.essayGrades??{})){
     const prevG=mergedGrades[qId];
@@ -630,18 +695,20 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    const gradeVals=Object.values(mergedGrades).map(g=>Number(g?.score)).filter(n=>Number.isFinite(n));
    const essayScore=gradeVals.length
     ?Number((gradeVals.reduce((a,b)=>a+b,0)/gradeVals.length).toFixed(2))
-    :(inc.essayScore??prev.essayScore??null);
+    :(incSubNewer?(inc.essayScore??prev.essayScore??null):(prev.essayScore??inc.essayScore??null));
+   const baseSub=incSubNewer?{...prev,...inc}:{...inc,...prev};
    byId.set(inc.id,{
-    ...prev,
-    ...inc,
-    className:inc.className||prev.className||'',
+    ...baseSub,
+    name:incSubNewer?(inc.name||prev.name):(prev.name||inc.name),
+    className:incSubNewer?(inc.className||prev.className||''):(prev.className||inc.className||''),
     submitted:Boolean(prev.submitted||inc.submitted||Object.keys(mergedAnswers).length||Object.keys(mergedEssays).length),
     submittedAt:Math.max(prev.submittedAt??0,inc.submittedAt??0)||null,
     autoSubmitted:Boolean(inc.autoSubmitted||prev.autoSubmitted),
-    score:inc.score??prev.score??null,
+    score:incSubNewer?(inc.score??prev.score??null):(prev.score??inc.score??null),
     essayScore,
     answers:mergedAnswers,
     essays:mergedEssays,
+    ...(Object.keys(mergedTelemetry).length?{essayTelemetry:mergedTelemetry}:{}),
     essayGrades:mergedGrades,
     essayReviews:mergedReviews,
     violationsCount:Math.max(prev.violationsCount??0,inc.violationsCount??0),
@@ -666,7 +733,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    roomStatus:nextStatus,
    durationMinutes:incomingArchive.durationMinutes??existingArchive.durationMinutes??null,
    questions:(incomingArchive.questions?.length?incomingArchive.questions:existingArchive.questions)??[],
-   submissions:mergeArchiveSubmissions(existingArchive.submissions,incomingArchive.submissions),
+   submissions:mergeArchiveSubmissions(existingArchive.submissions,incomingArchive.submissions,incomingIsNewer),
    createdAt:Math.min(existingArchive.createdAt||now,incomingArchive.createdAt||now),
    updatedAt:Math.max(existingArchive.updatedAt||0,incomingArchive.updatedAt||0,now),
   };
@@ -689,6 +756,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    essayScore:calcEssayScore(m),
    answers:m.answers??{},
    essays:m.essays??{},
+   essayTelemetry:m.essayTelemetry??{},
    essayGrades:m.essayGrades??{},
    essayReviews:m.essayReviews??{},
    violationsCount:m.violationsTotal??(m.violations??[]).length,
@@ -699,7 +767,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    title:text(room.title||room.customTitle||work?.title||`Phòng ${room.code}`,140)||`Phòng ${room.code}`,
    workId:room.workId&&content.some(w=>w.id===room.workId)?room.workId:'custom',
    workTitle:text(work?work.title:(room.customTitle||room.title||'Tài liệu / Đề bài riêng'),140)||'Tài liệu / Đề bài riêng',
-   customPassage:text(room.customPassage??'',12000),
+   customPassage:normalizePassageFormatting(room.customPassage??'').slice(0,12000),
    roomStatus:['waiting','active','closed'].includes(room.status)?room.status:'closed',
    durationMinutes:Number.isInteger(room.durationMinutes)&&room.durationMinutes>=1&&room.durationMinutes<=180?room.durationMinutes:null,
    questions:quiz,
@@ -722,6 +790,37 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     .run(accountKey,snapshot.roomCode,snapshot.title,JSON.stringify(snapshot),snapshot.updatedAt,snapshot.id);
   }
  };
+ const flushPendingRoomArchives=(targetCode=null)=>{
+  if(dbClosed)return;
+  const codes=targetCode?[targetCode]:[...pendingArchiveRooms.keys()];
+  for(const code of codes){
+   const timer=pendingArchiveTimers.get(code);
+   if(timer!==undefined){
+    clearTimeout(timer);
+    pendingArchiveTimers.delete(code);
+   }
+   const pendingRoom=pendingArchiveRooms.get(code);
+   if(pendingRoom){
+    pendingArchiveRooms.delete(code);
+    try{syncLiveRoomToTeacherArchive(pendingRoom);}catch{}
+   }
+  }
+ };
+ const scheduleRoomArchiveSync=room=>{
+  if(!room||!room.code||!room.creatorUserId||!room.archiveId)return;
+  pendingArchiveRooms.set(room.code,room);
+  if(pendingArchiveTimers.has(room.code))return;
+  const t=setTimeout(()=>{
+   pendingArchiveTimers.delete(room.code);
+   const latest=pendingArchiveRooms.get(room.code);
+   pendingArchiveRooms.delete(room.code);
+   if(!dbClosed&&latest){
+    try{syncLiveRoomToTeacherArchive(latest);}catch{}
+   }
+  },250);
+  t.unref?.();
+  pendingArchiveTimers.set(room.code,t);
+ };
  const userIn=(room,req)=>{
   const token=(req.headers.authorization??'').replace(/^Bearer /,'');
   const member=room.members.find(m=>m.token===token);
@@ -737,12 +836,14 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    const points=Number.isFinite(rawPts)&&rawPts>0&&rawPts<=20?Number(rawPts.toFixed(2)):undefined;
    if(q&&q.type==='essay'){
     const rubric=q.rubric??q.explanation??'';
-    if(typeof q.question!=='string'||!q.question.trim()||q.question.length>3000||typeof rubric!=='string'||rubric.length>4000)fail(400,'Mỗi câu tự luận cần nội dung đề bài hợp lệ.');
-    return {id:'custom-'+(i+1),type:'essay',...(level?{level}:{}),...(points!==undefined?{points}:{}),question:q.question.trim(),rubric:rubric.trim()};
+    const cleanQ=typeof q.question==='string'?normalizePassageFormatting(q.question):'';
+    if(typeof q.question!=='string'||!cleanQ||cleanQ.length>3000||typeof rubric!=='string'||rubric.length>4000)fail(400,'Mỗi câu tự luận cần nội dung đề bài hợp lệ.');
+    return {id:'custom-'+(i+1),type:'essay',...(level?{level}:{}),...(points!==undefined?{points}:{}),question:cleanQ,rubric:unescapeMultilineText(rubric)};
    }
-   const explanation=typeof q?.explanation==='string'?q.explanation:'';
-   if(!q||typeof q.question!=='string'||!q.question.trim()||q.question.length>1500||!Array.isArray(q.options)||q.options.length!==4||q.options.some(o=>typeof o!=='string'||!o.trim()||o.length>500)||!Number.isInteger(q.answer)||q.answer<0||q.answer>3||explanation.length>2500)fail(400,'Mỗi câu cần nội dung, 4 lựa chọn và một đáp án đúng.');
-   return {id:'custom-'+(i+1),type:'mcq',...(level?{level}:{}),...(points!==undefined?{points}:{}),question:q.question.trim(),options:q.options.map(o=>o.trim()),answer:q.answer,explanation:explanation.trim()};
+   const explanation=typeof q?.explanation==='string'?unescapeMultilineText(q.explanation):'';
+   const cleanMcqQ=q&&typeof q.question==='string'?normalizePassageFormatting(q.question):'';
+   if(!q||typeof q.question!=='string'||!cleanMcqQ||cleanMcqQ.length>1500||!Array.isArray(q.options)||q.options.length!==4||q.options.some(o=>typeof o!=='string'||!o.trim()||o.length>500)||!Number.isInteger(q.answer)||q.answer<0||q.answer>3||explanation.length>2500)fail(400,'Mỗi câu cần nội dung, 4 lựa chọn và một đáp án đúng.');
+   return {id:'custom-'+(i+1),type:'mcq',...(level?{level}:{}),...(points!==undefined?{points}:{}),question:cleanMcqQ,options:q.options.map(o=>o.trim()),answer:q.answer,explanation};
   });
  };
  // AI drafts sometimes return the answer as a letter ("B") / numeric string, omit "type", or exceed rubric/explanation caps slightly.
@@ -787,13 +888,14 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     };
    })
    :[];
-  return {code:room.code,title:room.title,workId:room.workId,workTitle:work?work.title:(room.customTitle||'Tài liệu / Đề bài riêng'),customPassage:room.customPassage??'',status:room.status,role:member.role,
+  return {code:room.code,version:room.version??1,title:room.title,workId:room.workId,workTitle:work?work.title:(room.customTitle||'Tài liệu / Đề bài riêng'),...(room.customTitle?{customTitle:room.customTitle}:{}),customPassage:room.customPassage??'',status:room.status,role:member.role,
    ...(teacher&&room.archiveId?{archiveId:room.archiveId}:{}),
    durationMinutes:room.durationMinutes??null,
    shuffleQuestions:!!room.shuffleQuestions,
    created:room.created??null,
    startedAt:room.startedAt??null,
    endsAt:room.endsAt??null,
+   closedAt:room.closedAt??null,
    serverNow:Date.now(),
    members:room.members.map(m=>({
     id:m.id,
@@ -809,6 +911,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      violations:(m.violations??[]).slice(-10),
      answers:m.answers??{},
      essays:m.essays??{},
+     essayTelemetry:m.essayTelemetry??{},
      essayReviews:m.essayReviews??{},
      essayGrades:m.essayGrades??{},
     }:{}),
@@ -997,12 +1100,17 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    }
    const bearerToken=(req.headers.authorization??'').replace(/^Bearer /,'');
    const isRoomPoll=req.method==='GET'&&/^\/api\/rooms\/\d{6}$/.test(url.pathname);
+   const isRoomAction=req.method==='POST'&&/^\/api\/rooms\/\d{6}\/(answer|messages|violation|grade-essay|essay-review|start|close|questions)$/.test(url.pathname);
    if(isRoomPoll){
     const pollActor=bearerToken?crypto.createHash('sha256').update(bearerToken).digest('hex').slice(0,16):ip;
-    limit('room-poll:'+pollActor,400,600000);
-    limit('room-poll-ip:'+ip,25000,600000);
+    limit('room-poll:'+pollActor,600,600000);
+    limit('room-poll-ip:'+ip,35000,600000);
+   }else if(isRoomAction){
+    const actActor=bearerToken?crypto.createHash('sha256').update(bearerToken).digest('hex').slice(0,16):ip;
+    limit('room-act:'+actActor,300,600000);
+    limit('room-act-ip:'+ip,30000,600000);
    }else{
-    limit('requests:'+ip,4500,600000);
+    limit('requests:'+ip,12000,600000);
    }
    if(req.method==='GET'&&url.pathname==='/api/health'){
     const s=runtimeSettings();
@@ -1014,7 +1122,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    if(req.method==='POST'){
     if(!(req.headers['content-type']??'').startsWith('application/json'))fail(415,'Cần nội dung JSON.');
     const chunks=[];let size=0;
-     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/teacher/room-archives')?4500000:url.pathname.startsWith('/api/teacher/question-banks')?1200000:url.pathname==='/api/progress'?500000:url.pathname.startsWith('/api/rooms')?700000:250000;
+     const bodyLimit=url.pathname==='/api/tutor'?8500000:url.pathname.startsWith('/api/teacher/room-archives')?8000000:url.pathname==='/api/teacher/quiz-draft'?6000000:url.pathname==='/api/writing/handwriting-review'?4500000:url.pathname.startsWith('/api/rooms')?1500000:url.pathname.startsWith('/api/teacher/question-banks')?1500000:url.pathname==='/api/progress'?500000:250000;
      const bearer=(req.headers.authorization??'').replace(/^Bearer /,'');
      const aiPaths=['/api/tutor','/api/teacher/quiz-draft','/api/exam/generate','/api/exam/grade','/api/writing/handwriting-review','/api/writing/inline-review'];
      const authPaths=['/api/progress','/api/teacher/question-banks','/api/teacher/question-banks/delete','/api/teacher/question-banks/sync','/api/teacher/room-archives','/api/teacher/room-archives/delete','/api/teacher/room-archives/sync'];
@@ -1082,7 +1190,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(!title)fail(400,'Vui lòng nhập tên bộ đề trong kho câu hỏi.');
      const workId=body.workId&&content.some(w=>w.id===body.workId)?body.workId:'custom';
      const grade=[10,11,12].includes(body.grade)?body.grade:null;
-     const customPassage=text(body.customPassage,12000);
+     const customPassage=normalizePassageFormatting(body.customPassage??'').slice(0,12000);
      const questions=validateQuiz(body.questions);
      const now=Date.now();
      const existingId=text(body.id,60);
@@ -1146,7 +1254,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
        try{questions=validateQuiz(rawItem.questions);}catch{continue;}
        const workId=rawItem.workId&&content.some(w=>w.id===rawItem.workId)?rawItem.workId:'custom';
        const grade=[10,11,12].includes(rawItem.grade)?rawItem.grade:null;
-       const customPassage=text(rawItem.customPassage??'',12000);
+       const customPassage=normalizePassageFormatting(rawItem.customPassage??'').slice(0,12000);
        const updatedAt=Number.isFinite(Number(rawItem.updatedAt))&&Number(rawItem.updatedAt)>0
         ?Math.min(Math.round(Number(rawItem.updatedAt)),now+60000)
         :now;
@@ -1174,12 +1282,14 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     }
     if(req.method==='GET'&&url.pathname==='/api/teacher/room-archives'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
+     flushPendingRoomArchives();
      return send(200,{items:listRoomArchives(account),deletedIds:listRoomArchiveTombstones(account)});
     }
     if(req.method==='POST'&&url.pathname==='/api/teacher/room-archives'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
      const accountKey=auth.stableAccountKey(account);
      limit('room-arch-save:'+account.id,360,3600000);
+     flushPendingRoomArchives();
      const now=Date.now();
      const archive=sanitizeRoomArchive(body,now,false);
      if(!archive)fail(400,'Dữ liệu lưu trữ phòng học & bài học sinh không hợp lệ.');
@@ -1211,6 +1321,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     if(req.method==='POST'&&url.pathname==='/api/teacher/room-archives/delete'){
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
      const accountKey=auth.stableAccountKey(account);
+     flushPendingRoomArchives();
      const id=text(body.id,80);
      if(!id||!isValidArchiveId(id))fail(400,'Thiếu mã hồ sơ phòng học cần xóa.');
      const now=Date.now();
@@ -1223,6 +1334,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const account=auth.user((req.headers.authorization??'').replace(/^Bearer /,''));
      const accountKey=auth.stableAccountKey(account);
      limit('room-arch-sync:'+account.id,360,3600000);
+     flushPendingRoomArchives();
      const now=Date.now();
      const incomingDeleted=(body.deletedIds&&typeof body.deletedIds==='object'&&!Array.isArray(body.deletedIds))?body.deletedIds:{};
      const incomingItems=Array.isArray(body.items)?body.items.slice(0,80):[];
@@ -1603,7 +1715,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(promptChars>40000)fail(413,'Hội thoại quá dài. Hãy bắt đầu một chủ đề mới.');
      const attachments=attachmentInputs(body.attachments);
      const customTitle=text(body.customTitle,140);
-     const customPassage=text(body.customPassage,12000);
+     const customPassage=normalizePassageFormatting(body.customPassage??'').slice(0,12000);
      const hasDocument=attachments.length>0||!!customPassage;
      // Literature-only gate: deterministic rejection of unmistakable non-Ngữ-văn documents/excerpts BEFORE any external AI call.
      const lastMsgText=typeof messages.at(-1)?.content==='string'?messages.at(-1).content:'';
@@ -1727,7 +1839,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const work=isCustomRoom?null:content.find(w=>w.id===rawRoomWorkId);
      if(!isCustomRoom&&!work)fail(400,'Tác phẩm không hợp lệ.');
      const customTitle=isCustomRoom?(text(body.customTitle,120)||text(body.title,120)||'Tài liệu / Đề bài riêng'):'';
-     const customPassage=isCustomRoom?text(body.customPassage,12000):'';
+     const customPassage=typeof body.customPassage==='string'?normalizePassageFormatting(body.customPassage,{isPoetry:/thơ|lục bát|ca dao|thi phẩm/i.test(`${customTitle} ${body.title??''}`)}).slice(0,12000):'';
      const hasQuestionsInBody=body.questions!==undefined&&body.questions!==null&&!(isCustomRoom&&Array.isArray(body.questions)&&body.questions.length===0);
      const roomQuestions=hasQuestionsInBody
       ?validateQuiz(body.questions)
@@ -1747,7 +1859,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
     const shuffleQuestions=Boolean(body.shuffleQuestions);
     const member={id:secret(),token:secret(),role:'teacher',name:text(body.name,40)||'Giáo viên'};
     const created=Date.now();
-    const room={code,version:1,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,creatorUserId:creator?.id??null,creatorAccountKey:creator?auth.stableAccountKey(creator):null,archiveId:creator?`ra-${code}-${created}`:null,...(isCustomRoom?{customTitle,customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created};
+    const room={code,version:1,title:text(body.title,80)||(isCustomRoom?customTitle:'Cùng khám phá văn học'),workId:isCustomRoom?'custom':work.id,creatorUserId:creator?.id??null,creatorAccountKey:creator?auth.stableAccountKey(creator):null,archiveId:creator?`ra-${code}-${created}`:null,...(isCustomRoom?{customTitle}:{}),...(customPassage?{customPassage}:{}),...(roomQuestions!==undefined?{questions:roomQuestions}:{}),durationMinutes,shuffleQuestions,status:'waiting',members:[member],messages:[],created};
     const sRoom=runtimeSettings();
     if(creator&&!effectiveAllowGuestAi(sRoom)&&!effectiveOpenFeatures(sRoom)&&!entitlementsFor(budget,creator.id).unlimitedManualRooms)freePermit=freeAccess.reserve(creator.id,'room');
     pruneExpiredRooms();
@@ -1761,7 +1873,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const studentCount=room.members.filter(m=>m.role!=='teacher').length;
      if(studentCount>=maxRoomStudents)fail(409,`Phòng học đã đủ ${maxRoomStudents} học sinh.`);
      const name=text(body.name,40);if(!name)fail(400,'Nhập họ và tên để tham gia.');
-     limit('join:'+room.code+':'+ip,240,900000);
+     limit('join:'+room.code+':'+ip,600,900000);
      const className=text(body.className,20);
      const member={id:secret(),token:secret(),name,className,role:'student'};room.members.push(member);putRoom(room);
      return send(200,{...view(room,member),token:member.token});
@@ -1780,8 +1892,11 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(room.status!=='waiting')fail(409,'Chỉ sửa câu hỏi trước khi bắt đầu quiz.');
      room.questions=validateQuiz(body.questions);
      if(room.workId==='custom'&&typeof body.customTitle==='string'&&text(body.customTitle,120))room.customTitle=text(body.customTitle,120);
-     if(typeof body.customPassage==='string')room.customPassage=text(body.customPassage,12000);
-     putRoom(room);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
+     if(typeof body.customPassage==='string'){
+      const hintTitle=`${room.customTitle??''} ${room.title??''}`;
+      room.customPassage=normalizePassageFormatting(body.customPassage,{isPoetry:/thơ|lục bát|ca dao|thi phẩm/i.test(hintTitle)}).slice(0,12000);
+     }
+     putRoom(room);flushPendingRoomArchives(room.code);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
     }
     if(['start','close'].includes(action)&&req.method==='POST'){
      if(member.role!=='teacher')fail(403,'Chỉ giáo viên được điều khiển hoạt động.');
@@ -1796,35 +1911,42 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       room.status='closed';
       room.closedAt=Date.now();
      }
-     putRoom(room);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
+     putRoom(room);flushPendingRoomArchives(room.code);syncLiveRoomToTeacherArchive(room);return send(200,view(room,member));
     }
     if(action==='answer'&&req.method==='POST'){
      if(member.role!=='student')fail(403,'Giáo viên không nộp bài học sinh.');
      if(member.answers)return send(200,view(room,member));
      const isAuto=body.autoSubmit===true;
-     const withinGrace=isAuto&&room.endsAt&&Date.now()<=room.endsAt+45000;
-     if(room.status!=='active'&&!withinGrace)fail(409,'Hoạt động chưa mở hoặc đã kết thúc.');
+     const allowPartial=isAuto||body.allowPartial===true;
+     const now=Date.now();
+     const withinEndsGrace=Boolean(room.endsAt&&now<=room.endsAt+90000);
+     const withinClosedGrace=Boolean(room.closedAt&&now<=room.closedAt+25000);
+     if(room.status!=='active'&&!withinEndsGrace&&!withinClosedGrace)fail(409,'Hoạt động chưa mở hoặc đã kết thúc.');
      const quiz=roomQuiz(room);
-     if(!isAuto&&(!body.answers||typeof body.answers!=='object'||Array.isArray(body.answers)))fail(400,'Hãy trả lời đủ các câu hỏi.');
+     if(!allowPartial&&(!body.answers||typeof body.answers!=='object'||Array.isArray(body.answers)))fail(400,'Hãy trả lời đủ các câu hỏi.');
      const rawAnswers=body.answers&&typeof body.answers==='object'&&!Array.isArray(body.answers)?body.answers:{};
      const nextAnswers={},nextEssays={};
      for(const q of quiz){
       const val=rawAnswers[q.id];
       if(qType(q)==='essay'){
-       if(typeof val!=='string'||!val.trim()){
-        if(isAuto)continue;
+       const normalizedEssay=typeof val==='string'?val.replace(/\r\n?/g,'\n').trim():'';
+       if(!normalizedEssay){
+        if(allowPartial)continue;
         fail(400,'Hãy trả lời đủ các câu hỏi.');
        }
-       if(val.trim().length>6000)fail(400,'Câu trả lời tự luận vượt quá độ dài tối đa.');
-       const cleaned=val.trim();
+       if(normalizedEssay.length>15000&&!allowPartial)fail(400,'Câu trả lời tự luận vượt quá độ dài tối đa.');
+       const cleaned=normalizedEssay.slice(0,15000);
        nextAnswers[q.id]=cleaned;
        nextEssays[q.id]=cleaned;
       }else{
        if(val===undefined||val===null){
-        if(isAuto)continue;
+        if(allowPartial)continue;
         fail(400,'Hãy trả lời đủ các câu hỏi.');
        }
-       if(!Number.isInteger(val)||val<0||val>=q.options.length)fail(400,'Hãy trả lời đủ các câu hỏi.');
+       if(!Number.isInteger(val)||val<0||val>=q.options.length){
+        if(allowPartial)continue;
+        fail(400,'Hãy trả lời đủ các câu hỏi.');
+       }
        const canonical=room.shuffleQuestions?seededPerm(`${room.code}:${member.id}:${q.id}:opt`,q.options.length)[val]:val;
        nextAnswers[q.id]=canonical;
       }
@@ -1850,9 +1972,9 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      member.essayTelemetry=nextEssayTelemetry;
      member.autoSubmitted=isAuto;
      member.score=mcqs.length?mcqs.filter(q=>q.answer===member.answers[q.id]).length:null;
-     member.submittedAt=Date.now();
+     member.submittedAt=now;
      putRoom(room);
-     syncLiveRoomToTeacherArchive(room);
+     scheduleRoomArchiveSync(room);
      return send(200,view(room,member));
     }
     if(action==='grade-essay'&&req.method==='POST'){
@@ -1871,6 +1993,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      student.essayGrades=student.essayGrades??{};
      student.essayGrades[q.id]={score,comment,gradedAt:Date.now()};
      putRoom(room);
+     flushPendingRoomArchives(room.code);
      syncLiveRoomToTeacherArchive(room);
      return send(200,{grade:student.essayGrades[q.id],room:view(room,member)});
     }
@@ -1884,7 +2007,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const reason=text(body.reason,200)||'Rời khỏi màn hình làm bài';
      member.violations=member.violations??[];
      const last=member.violations.at(-1);
-     if(last&&now-last.at<1500){
+     if(last&&now-last.at<5000){
       return send(200,{ok:true,deduped:true,count:member.violationsTotal??member.violations.length});
      }
      const entry={id:secret(),studentId:member.id,studentName:member.name,studentClass:member.className??'',reason,at:now};
@@ -1903,7 +2026,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      if(!effectiveAllowGuestAi(s)&&!room.creatorUserId){
       fail(401,'Hãy đăng nhập tài khoản trước khi tạo phòng và dùng AI gợi ý nhận xét.');
      }
-     limit('essay-review:'+(room.creatorUserId||member.id||ip),Math.max(250,s.aiRateLimitPerHour*6),3600000);
+     limit('essay-review:'+(room.creatorUserId||member.id||ip),Math.max(400,s.aiRateLimitPerHour*8),3600000);
      const studentId=text(body.studentId,80);
      const questionId=text(body.questionId,80);
      const student=room.members.find(m=>m.id===studentId&&m.role!=='teacher');
@@ -1916,6 +2039,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      const work=content.find(w=>w.id===room.workId)??null;
      const workTitle=work?work.title:(room.customTitle||'Tài liệu / Đề bài riêng');
      const workAuthor=work?work.author:'Ngữ liệu giáo viên';
+     const roomPassage=typeof room.customPassage==='string'?room.customPassage.trim().slice(0,3500):'';
      const studentLabel=student.className?`${student.name} (${student.className})`:student.name;
      const violationsCount=student.violationsTotal??(student.violations??[]).length;
      const telemetry=student.essayTelemetry?.[q.id]??null;
@@ -1924,14 +2048,16 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       let replyChars=0;
       const tier1Mirror=analyzeVoiceMirror(studentAnswer);
       if(config.provider==='gemini'){
-       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,telemetry,fetchImpl});
+       reviewObj=await callGeminiEssayReview({apiKey:config.apiKey,model:config.model,workTitle,workAuthor,passage:roomPassage,question:q.question,rubric:q.rubric??'',studentAnswer,studentName:studentLabel,extraHint:s.customSystemHint,violationsCount,telemetry,fetchImpl});
        replyChars=JSON.stringify(reviewObj).length;
       }else{
        const instructions=buildEssayReviewInstructions(s.customSystemHint);
-       const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount,telemetry});
+       const stylometry=analyzeVietnameseAiStyle(studentAnswer,{violationsCount,telemetry,question:q.question,passage:roomPassage});
        const stylometryBlock=formatStylometryPromptBlock(stylometry);
        const numberedSentences=tier1Mirror.sentences.map((sent,idx)=>`[${idx}] ${sent.text}`).join('\n');
-       const userPrompt=`Tác phẩm: ${workTitle} — ${workAuthor}\nĐề bài tự luận: ${q.question}\n`
+       const userPrompt=`Tác phẩm: ${workTitle} — ${workAuthor}\n`
+        +(roomPassage?`Ngữ liệu đề bài:\n${roomPassage}\n\n`:'')
+        +`Đề bài tự luận: ${q.question}\n`
         +(q.rubric?`Gợi ý / tiêu chí chấm của giáo viên: ${q.rubric}\n`:'')
         +`Học sinh: ${studentLabel}\n`
         +`${stylometryBlock}\n`
@@ -1966,6 +2092,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      });
      const reviewEntry={
       text:tracked.reviewObj.text,
+      ...(typeof tracked.reviewObj.suggestedScore==='number'?{suggestedScore:tracked.reviewObj.suggestedScore}:{}),
       aiEstimate:tracked.reviewObj.aiEstimate??null,
       voiceMirror:tracked.reviewObj.voiceMirror??null,
       model:config.model,
@@ -1974,9 +2101,10 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
      };
      let updatedRoom;
      let updatedTeacher=member;
+     flushPendingRoomArchives(match[1]);
      db.exec('BEGIN IMMEDIATE');
      try{
-      updatedRoom=getRoom(match[1]);
+      updatedRoom=getRoom(match[1],{bypassCache:true});
       const latestStudent=updatedRoom.members.find(m=>m.id===studentId&&m.role!=='teacher');
       if(!latestStudent)fail(404,'Không tìm thấy học sinh trong phòng.');
       latestStudent.essayReviews=latestStudent.essayReviews??{};
@@ -1986,6 +2114,7 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
       syncLiveRoomToTeacherArchive(updatedRoom);
       db.exec('COMMIT');
      }catch(e){
+      roomMemCache.delete(match[1]);
       try{db.exec('ROLLBACK');}catch{}
       throw e;
      }
@@ -2001,7 +2130,12 @@ export function createApp({dbPath=path.join(process.env.VANMACH_DATA_DIR??path.j
    fail(404,'Không tìm thấy chức năng.');
   }catch(e){if(freePermit)freeAccess.cancel(freePermit);if(!res.headersSent)await send(e.status??500,{error:e.status?e.message:'Máy chủ gặp lỗi. Vui lòng thử lại.'});else res.end();}
  });
- server.on('close',()=>db.close());
+ server.on('close',()=>{
+  flushPendingRoomArchives();
+  dbClosed=true;
+  roomMemCache.clear();
+  db.close();
+ });
  return server;
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
